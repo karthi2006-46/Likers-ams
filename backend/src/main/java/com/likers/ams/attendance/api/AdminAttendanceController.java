@@ -1,0 +1,103 @@
+package com.likers.ams.attendance.api;
+
+import com.likers.ams.attendance.AttendanceManagementService;
+import com.likers.ams.attendance.AttendanceReviewService;
+import com.likers.ams.attendance.AttendanceResponse;
+import com.likers.ams.auth.AccountPrincipal;
+import jakarta.validation.Valid;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Set;
+
+@RestController
+@RequestMapping("/api/v1/admin/attendance")
+@PreAuthorize("hasAuthority('ROLE_ADMIN')")
+public class AdminAttendanceController {
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> SORT_FIELDS = Set.of("employeeCode", "firstName", "lastName", "department");
+    private static final Set<String> REVIEW_SORT_FIELDS = Set.of("workday");
+
+    private final AttendanceManagementService attendanceManagementService;
+    private final AttendanceReviewService attendanceReviewService;
+
+    public AdminAttendanceController(
+            AttendanceManagementService attendanceManagementService,
+            AttendanceReviewService attendanceReviewService
+    ) {
+        this.attendanceManagementService = attendanceManagementService;
+        this.attendanceReviewService = attendanceReviewService;
+    }
+
+    @GetMapping("/team-state")
+    public TeamAttendancePageResponse teamState(
+            @PageableDefault(size = 20, sort = "employeeCode", direction = Sort.Direction.ASC) Pageable pageable
+    ) {
+        if (pageable.getSort().stream().anyMatch(order -> !SORT_FIELDS.contains(order.getProperty()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported team-state sort field.");
+        }
+        return attendanceManagementService.teamState(PageRequest.of(
+                pageable.getPageNumber(),
+                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
+                pageable.getSort()
+        ));
+    }
+
+    @GetMapping("/review-summary")
+    public AttendanceReviewSummaryResponse reviewSummary() {
+        return attendanceManagementService.reviewSummary();
+    }
+
+    @GetMapping("/reviews")
+    public AttendanceReviewPageResponse reviews(
+            @PageableDefault(size = 20, sort = "workday", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        if (pageable.getSort().stream().anyMatch(order -> !REVIEW_SORT_FIELDS.contains(order.getProperty()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported attendance review sort field.");
+        }
+        return attendanceReviewService.listReviews(PageRequest.of(
+                pageable.getPageNumber(),
+                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
+                pageable.getSort()
+        ));
+    }
+
+    @PostMapping("/sessions/{sessionId}/review")
+    public AttendanceReviewItem flagForReview(
+            @PathVariable Long sessionId,
+            @Valid @RequestBody AttendanceReviewFlagRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return attendanceReviewService.flagForReview(sessionId, request, actor.getEmployeeId());
+    }
+
+    @PostMapping("/explanations/{explanationId}/decision")
+    public AttendanceExplanationResponse decideExplanation(
+            @PathVariable Long explanationId,
+            @Valid @RequestBody AttendanceExplanationDecisionRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return attendanceReviewService.decideExplanation(explanationId, request, actor.getEmployeeId());
+    }
+
+    @PutMapping("/sessions/{sessionId}/correction")
+    public AttendanceResponse correct(
+            @PathVariable Long sessionId,
+            @Valid @RequestBody AttendanceCorrectionRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return attendanceReviewService.correct(sessionId, request, actor.getEmployeeId());
+    }
+}
