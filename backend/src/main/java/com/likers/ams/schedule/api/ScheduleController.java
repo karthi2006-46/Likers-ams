@@ -28,7 +28,6 @@ import static org.springframework.http.HttpStatus.BAD_REQUEST;
 
 @RestController
 @RequestMapping("/api/v1/schedules")
-@PreAuthorize("hasRole('ADMIN')")
 public class ScheduleController {
     private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> SORTABLE_FIELDS = Set.of("name", "scheduleType", "active", "createdAtUtc");
@@ -40,6 +39,7 @@ public class ScheduleController {
     }
 
     @GetMapping
+        @PreAuthorize("hasRole('ADMIN')")
     public SchedulePageResponse list(
             @RequestParam(required = false) Boolean active,
             @PageableDefault(size = 20, sort = "name") Pageable pageable
@@ -54,6 +54,7 @@ public class ScheduleController {
     }
 
     @PostMapping
+        @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ScheduleResponse> create(
             @Valid @RequestBody ScheduleDefinitionRequest request,
             @AuthenticationPrincipal AccountPrincipal actor
@@ -63,6 +64,7 @@ public class ScheduleController {
     }
 
     @PutMapping("/{scheduleId}")
+        @PreAuthorize("#scheduleId == authentication.principal.employeeId or hasRole('ADMIN')")
     public ScheduleResponse update(
             @PathVariable Long scheduleId,
             @Valid @RequestBody ScheduleDefinitionRequest request,
@@ -72,6 +74,7 @@ public class ScheduleController {
     }
 
     @PatchMapping("/{scheduleId}/active")
+        @PreAuthorize("#scheduleId == authentication.principal.employeeId or hasRole('ADMIN')")
     public ScheduleResponse setActive(
             @PathVariable Long scheduleId,
             @Valid @RequestBody ScheduleActiveRequest request,
@@ -81,11 +84,13 @@ public class ScheduleController {
     }
 
     @GetMapping("/{scheduleId}/assignments")
+        @PreAuthorize("#scheduleId == authentication.principal.employeeId or hasRole('ADMIN')")
     public java.util.List<ScheduleAssignmentResponse> listAssignments(@PathVariable Long scheduleId) {
         return scheduleManagementService.listAssignments(scheduleId);
     }
 
     @PostMapping("/{scheduleId}/assignments")
+        @PreAuthorize("#scheduleId == authentication.principal.employeeId or hasRole('ADMIN')")
     public ResponseEntity<ScheduleAssignmentResponse> assign(
             @PathVariable Long scheduleId,
             @Valid @RequestBody ScheduleAssignmentRequest request,
@@ -104,6 +109,7 @@ public class ScheduleController {
     }
 
     @PatchMapping("/assignments/{assignmentId}/end-date")
+        @PreAuthorize("hasRole('ADMIN')")
     public ScheduleAssignmentResponse closeAssignment(
             @PathVariable Long assignmentId,
             @Valid @RequestBody ScheduleAssignmentEndDateRequest request,

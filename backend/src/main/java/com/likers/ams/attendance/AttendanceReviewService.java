@@ -247,17 +247,23 @@ public class AttendanceReviewService {
         if (session.getClockOutAtUtc() == null) {
             throw new AttendanceConflictException("Only a completed attendance session can be corrected.");
         }
-        if (session.getAutoClosedAtUtc() != null) {
-            throw new AttendanceConflictException(
-                    "Auto-closed attendance cannot be timestamp-corrected until its policy is approved."
-            );
-        }
         if (request.clockOutAtUtc() == null || request.clockInAtUtc() == null
                 || !request.clockOutAtUtc().isAfter(request.clockInAtUtc())) {
             throw new AttendanceConflictException("Clock Out must occur after Clock In.");
         }
 
-        var breaks = attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(sessionId);
+        String reason = requiredTrimmed(request.reason(), "A correction reason is required.");
+                Map<String, Object> before = sessionSnapshot(session);
+                LocalDateTime now = utcNow();
+                session.setClockInAtUtc(request.clockInAtUtc());
+                session.setClockOutAtUtc(request.clockOutAtUtc());
+                session.setClockInSource(ADMIN_CORRECTION_SOURCE);
+                session.setClockOutSource(ADMIN_CORRECTION_SOURCE);
+                session.setCorrectedAtUtc(now);
+                session.setCorrectionReason(reason);
+                session.setUpdatedAtUtc(now);
+
+                var breaks = attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(sessionId);
         for (AttendanceBreak attendanceBreak : breaks) {
             if (attendanceBreak.getEndedAtUtc() == null
                     || attendanceBreak.getStartedAtUtc().isBefore(request.clockInAtUtc())
@@ -268,14 +274,16 @@ public class AttendanceReviewService {
             }
         }
 
-        String reason = requiredTrimmed(request.reason(), "A correction reason is required.");
-        Map<String, Object> before = sessionSnapshot(session);
-        LocalDateTime now = utcNow();
-        session.setClockInAtUtc(request.clockInAtUtc());
-        session.setClockOutAtUtc(request.clockOutAtUtc());
-        session.setClockInSource(ADMIN_CORRECTION_SOURCE);
-        session.setClockOutSource(ADMIN_CORRECTION_SOURCE);
-        session.setUpdatedAtUtc(now);
+                // Recalculate and save attendance status, keeping original auto-closed marker if already auto-closed
+                var evaluation = attendanceManagementService.reevaluateAttendance(session, breaks, now);
+                session.setAttendanceDayStatus(evaluation.attendanceStatus().name());
+                if (evaluation.isAutoClosed() && session.getAutoClosedAtUtc() == null) {
+                    session.setAutoClosedAtUtc(now);
+                }
+                // If already auto-closed, preserve original autoClosedAtUtc timestamp
+                session.setAutoClosePolicyVersion(evaluation.policyVersion());
+                session.setReviewReason(evaluation.reviewReason());
+
         AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
 
         AttendanceCorrection correction = new AttendanceCorrection();
@@ -295,6 +303,7 @@ public class AttendanceReviewService {
                 sessionSnapshot(saved),
                 reason
         );
+
         return attendanceManagementService.adminResponse(saved.getId());
     }
 
@@ -379,8 +388,13 @@ public class AttendanceReviewService {
         values.put("clockOutAtUtc", session.getClockOutAtUtc());
         values.put("clockInSource", session.getClockInSource());
         values.put("clockOutSource", session.getClockOutSource());
+            values.put("autoClosedAtUtc", session.getAutoClosedAtUtc());
+            values.put("autoClosePolicyVersion", session.getAutoClosePolicyVersion());
         values.put("needsReview", session.isNeedsReview());
         values.put("reviewReason", session.getReviewReason());
+            values.put("attendanceDayStatus", session.getAttendanceDayStatus());
+            values.put("correctedAtUtc", session.getCorrectedAtUtc());
+            values.put("correctionReason", session.getCorrectionReason());
         return values;
     }
 

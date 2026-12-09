@@ -59,35 +59,43 @@ public class TaskController {
     }
 
     @PostMapping
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public ResponseEntity<TaskResponse> create(
             @Valid @RequestBody TaskDefinitionRequest request,
-            @AuthenticationPrincipal AccountPrincipal actor
+                @AuthenticationPrincipal AccountPrincipal actor,
+                @PathVariable(required = false) Long employeeId
     ) {
         TaskResponse created = taskManagementService.create(request, actor.getEmployeeId());
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PutMapping("/{taskId}")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public TaskResponse update(
             @PathVariable Long taskId,
             @Valid @RequestBody TaskDefinitionRequest request,
-            @AuthenticationPrincipal AccountPrincipal actor
+                @AuthenticationPrincipal AccountPrincipal actor,
+                @PathVariable(required = false) Long employeeId
     ) {
         return taskManagementService.update(taskId, request, actor.getEmployeeId());
     }
 
     @PatchMapping("/{taskId}/archive")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public TaskResponse archive(
             @PathVariable Long taskId,
-            @AuthenticationPrincipal AccountPrincipal actor
+                @AuthenticationPrincipal AccountPrincipal actor,
+                @PathVariable(required = false) Long employeeId
     ) {
         return taskManagementService.archive(taskId, actor.getEmployeeId());
     }
 
     @GetMapping("/{taskId}/assignments")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public TaskPageResponse<TaskAssignmentResponse> listAssignments(
             @PathVariable Long taskId,
-            @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
+                @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable,
+                @PathVariable(required = false) Long employeeId
     ) {
         return taskManagementService.listAssignments(taskId, bounded(pageable, ASSIGNMENT_SORT_FIELDS));
     }
@@ -103,11 +111,13 @@ public class TaskController {
     }
 
     @GetMapping("/assignments/{assignmentId}/comments")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public TaskPageResponse<TaskCommentResponse> comments(
             @PathVariable Long assignmentId,
             @AuthenticationPrincipal AccountPrincipal actor,
             @PageableDefault(size = 20, sort = "createdAtUtc", direction = Sort.Direction.DESC)
-            Pageable pageable
+                Pageable pageable,
+                @PathVariable(required = false) Long employeeId
     ) {
         return taskManagementService.comments(
                 assignmentId,
@@ -118,11 +128,13 @@ public class TaskController {
     }
 
     @GetMapping("/assignments/{assignmentId}/timers")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public TaskPageResponse<TaskTimerResponse> timers(
             @PathVariable Long assignmentId,
             @AuthenticationPrincipal AccountPrincipal actor,
             @PageableDefault(size = 20, sort = "startedAtUtc", direction = Sort.Direction.DESC)
-            Pageable pageable
+                Pageable pageable,
+                @PathVariable(required = false) Long employeeId
     ) {
         return taskManagementService.timers(
                 assignmentId,

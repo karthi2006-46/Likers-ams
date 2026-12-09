@@ -17,7 +17,6 @@ import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/v1/leaves")
-@PreAuthorize("hasRole('EMPLOYEE')")
 public class EmployeeLeaveController {
     private static final int MAX_PAGE_SIZE = 100;
     private final LeaveManagementService leaveManagementService;
@@ -27,6 +26,7 @@ public class EmployeeLeaveController {
     }
 
     @GetMapping
+        @PreAuthorize("hasRole('EMPLOYEE') or hasRole('ADMIN')")
     public LeavePageResponse listOwn(
             @AuthenticationPrincipal AccountPrincipal employee,
             @RequestParam(required = false) LocalDate from,

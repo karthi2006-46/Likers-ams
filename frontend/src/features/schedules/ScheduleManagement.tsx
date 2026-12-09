@@ -1,3 +1,11 @@
+import {
+  CalendarDays,
+  CalendarRange,
+  CheckSquare,
+  Pencil,
+  Plus,
+  Users,
+} from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   assignSchedule,
@@ -21,6 +29,23 @@ import {
   type HolidayRecord,
 } from '../../api/holidays'
 import { listEmployees, type EmployeeRecord } from '../../api/employees'
+import { StatusBadge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
+import { Card, CardBody, CardHeader } from '../../components/ui/Card'
+import { Calendar, type CalendarEvent } from '../../components/ui/Calendar'
+import {
+  CheckboxField,
+  DateField,
+  SelectField,
+  TextInput,
+  TimeField,
+} from '../../components/ui/Form'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { EmptyState, PageLoading } from '../../components/ui/States'
+import { Tabs } from '../../components/ui/Tabs'
+import { Modal } from '../../components/ui/Modal'
+import { formatMonth, formatScheduleTime } from '../../lib/format'
+import { responseMessage } from '../../lib/errors'
 
 const WEEKDAYS = [
   { value: 1, label: 'Monday' },
@@ -31,6 +56,12 @@ const WEEKDAYS = [
   { value: 6, label: 'Saturday' },
   { value: 7, label: 'Sunday' },
 ]
+
+const scheduleTypeLabels: Record<ScheduleType, string> = {
+  FIXED: 'Fixed shift',
+  FLEXIBLE_DAILY: 'Flexible daily hours',
+  FLEXIBLE_WEEKLY: 'Flexible weekly hours',
+}
 
 interface PageResult<T> {
   content: T[]
@@ -46,25 +77,8 @@ async function loadAllPages<T>(loadPage: (page: number) => Promise<PageResult<T>
   return firstPage.content.concat(...remainingPages.map((page) => page.content))
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  if (
-    typeof error === 'object'
-    && error !== null
-    && 'response' in error
-    && typeof error.response === 'object'
-    && error.response !== null
-    && 'data' in error.response
-    && typeof error.response.data === 'object'
-    && error.response.data !== null
-    && 'message' in error.response.data
-    && typeof error.response.data.message === 'string'
-  ) {
-    return error.response.data.message
-  }
-  return fallback
-}
-
-function ScheduleManagement({ onBack }: { onBack: () => void }) {
+export default function ScheduleManagement({ onBack }: { onBack?: () => void } = {}) {
+  void onBack
   const [activeTab, setActiveTab] = useState<'schedules' | 'holidays'>('schedules')
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date()
@@ -82,6 +96,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
   const [creatingHoliday, setCreatingHoliday] = useState(false)
   const [selectedScheduleId, setSelectedScheduleId] = useState<number | null>(null)
   const [assignments, setAssignments] = useState<ScheduleAssignment[]>([])
+  const [assignmentError, setAssignmentError] = useState<string | null>(null)
   const [assignmentEmployeeId, setAssignmentEmployeeId] = useState('')
   const [effectiveFrom, setEffectiveFrom] = useState('')
   const [effectiveTo, setEffectiveTo] = useState('')
@@ -105,7 +120,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setHolidays(nextHolidays)
       setEmployees(nextEmployees)
     } catch (loadError) {
-      setError(errorMessage(loadError, 'Schedules and holidays could not be loaded.'))
+      setError(responseMessage(loadError, 'Schedules and holidays could not be loaded.'))
     } finally {
       setLoading(false)
     }
@@ -122,7 +137,9 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
         }
       })
       .catch((loadError: unknown) => {
-        if (active) setError(errorMessage(loadError, 'Schedules and holidays could not be loaded.'))
+        if (active) {
+          setError(responseMessage(loadError, 'Schedules and holidays could not be loaded.'))
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -133,18 +150,14 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
     }
   }, [])
 
-  function retryLoad() {
-    void loadData()
-  }
-
   async function openAssignments(scheduleId: number) {
     setSelectedScheduleId(scheduleId)
     setAssignments([])
-    setError(null)
+    setAssignmentError(null)
     try {
       setAssignments(await listScheduleAssignments(scheduleId))
-    } catch (loadError) {
-      setError(errorMessage(loadError, 'Schedule assignments could not be loaded.'))
+    } catch {
+      setAssignmentError('Schedule assignments could not be loaded.')
     }
   }
 
@@ -163,7 +176,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setCreatingSchedule(false)
       await loadData()
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Schedule could not be saved.'))
+      setError(responseMessage(saveError, 'Schedule could not be saved.'))
     } finally {
       setSaving(false)
     }
@@ -176,7 +189,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setNotice(schedule.active ? 'Schedule deactivated.' : 'Schedule activated.')
       await loadData()
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Schedule status could not be changed.'))
+      setError(responseMessage(saveError, 'Schedule status could not be changed.'))
     }
   }
 
@@ -184,7 +197,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
     event.preventDefault()
     if (selectedScheduleId === null) return
     setSaving(true)
-    setError(null)
+    setAssignmentError(null)
     try {
       await assignSchedule(selectedScheduleId, {
         employeeId: Number(assignmentEmployeeId),
@@ -197,7 +210,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setEffectiveTo('')
       await openAssignments(selectedScheduleId)
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Schedule assignment could not be saved.'))
+      setAssignmentError(responseMessage(saveError, 'Schedule assignment could not be saved.'))
     } finally {
       setSaving(false)
     }
@@ -208,14 +221,14 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
     const effectiveEndDate = endDates[assignmentId]
     if (!effectiveEndDate || selectedScheduleId === null) return
     setSaving(true)
-    setError(null)
+    setAssignmentError(null)
     try {
       await closeScheduleAssignment(assignmentId, effectiveEndDate)
       setNotice('Schedule assignment end date saved.')
       setEndDates((current) => ({ ...current, [assignmentId]: '' }))
       await openAssignments(selectedScheduleId)
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Schedule assignment could not be closed.'))
+      setAssignmentError(responseMessage(saveError, 'Schedule assignment could not be closed.'))
     } finally {
       setSaving(false)
     }
@@ -236,7 +249,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setCreatingHoliday(false)
       await loadData()
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Holiday could not be saved.'))
+      setError(responseMessage(saveError, 'Holiday could not be saved.'))
     } finally {
       setSaving(false)
     }
@@ -249,7 +262,7 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
       setNotice(holiday.active ? 'Holiday deactivated.' : 'Holiday activated.')
       await loadData()
     } catch (saveError) {
-      setError(errorMessage(saveError, 'Holiday status could not be changed.'))
+      setError(responseMessage(saveError, 'Holiday status could not be changed.'))
     }
   }
 
@@ -266,279 +279,267 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
   }
 
   const selectedSchedule = schedules.find((schedule) => schedule.id === selectedScheduleId)
+  const activeSchedules = schedules.filter((schedule) => schedule.active).length
+  const upcomingHolidays = holidays.filter((holiday) => holiday.active).length
+  const calendarEvents: CalendarEvent[] = holidays
+    .filter((holiday) => holiday.active)
+    .map((holiday) => ({
+      id: holiday.id,
+      date: holiday.holidayDate,
+      label: holiday.name,
+      tone: holiday.appliesGlobally ? 'brand' : 'warning',
+    }))
 
   return (
-    <section aria-labelledby="schedule-management-heading">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Admin workspace</p>
-          <h1 id="schedule-management-heading" className="mt-1 text-2xl font-semibold">
-            Schedules and holidays
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            Configure effective-dated work schedules and the holiday calendar.
-          </p>
-        </div>
-        <button className="min-h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-slate-50" onClick={onBack} type="button">
-          Back to workspace
-        </button>
-      </div>
+    <div>
+      <PageHeader
+        description="Configure effective-dated work schedules and the company holiday calendar."
+        eyebrow="Workforce planning"
+        meta={
+          <>
+            <StatusBadge
+              status="ACTIVE"
+              label={`${activeSchedules} active ${activeSchedules === 1 ? 'schedule' : 'schedules'}`}
+            />
+            <StatusBadge
+              status="SCHEDULED"
+              label={`${upcomingHolidays} active ${upcomingHolidays === 1 ? 'holiday' : 'holidays'}`}
+            />
+          </>
+        }
+        title="Schedules and holidays"
+      />
 
-      <div className="mb-5 flex gap-2 border-b border-border" role="tablist" aria-label="Calendar management">
-        <button
-          aria-selected={activeTab === 'schedules'}
-          className={`min-h-11 border-b-2 px-4 text-sm font-semibold ${activeTab === 'schedules' ? 'border-primary text-primary' : 'border-transparent text-muted'}`}
-          onClick={() => { setActiveTab('schedules'); setError(null); setNotice(null) }}
-          role="tab"
-          type="button"
+      {notice && (
+        <p
+          className="mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] font-medium leading-5 text-emerald-800"
+          role="status"
         >
-          Schedules
-        </button>
-        <button
-          aria-selected={activeTab === 'holidays'}
-          className={`min-h-11 border-b-2 px-4 text-sm font-semibold ${activeTab === 'holidays' ? 'border-primary text-primary' : 'border-transparent text-muted'}`}
-          onClick={() => { setActiveTab('holidays'); setError(null); setNotice(null) }}
-          role="tab"
-          type="button"
-        >
-          Holidays
-        </button>
-      </div>
-
-      {notice && <p className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800" role="status">{notice}</p>}
+          <CheckSquare aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {notice}
+        </p>
+      )}
       {error && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5">
-          <p className="text-sm text-rose-800" role="alert">{error}</p>
-          <button className="min-h-8 rounded border border-rose-300 px-3 text-xs font-semibold text-rose-800 hover:bg-rose-100" onClick={retryLoad} type="button">Retry</button>
+        <div
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3"
+          role="alert"
+        >
+          <p className="text-[13px] font-medium text-red-800">{error}</p>
+          <Button onClick={() => void loadData()} size="sm" variant="secondary">
+            Retry
+          </Button>
         </div>
       )}
+
+      <Tabs
+        ariaLabel="Calendar management"
+        className="mb-5"
+        onChange={(id) => {
+          setActiveTab(id as 'schedules' | 'holidays')
+          setError(null)
+          setNotice(null)
+        }}
+        tabs={[
+          { id: 'schedules', label: 'Schedules' },
+          { id: 'holidays', label: 'Holidays' },
+        ]}
+        value={activeTab}
+      />
+
       {loading ? (
-        <p className="py-12 text-center text-sm text-muted" role="status">Loading schedules and holidays…</p>
-      ) : (
-        <>
-          {activeTab === 'schedules' && (
-            <div role="tabpanel" aria-label="Schedules">
-              {(creatingSchedule || editingSchedule) ? (
-                <ScheduleEditor
-                  initial={editingSchedule}
-                  saving={saving}
-                  onCancel={() => { setCreatingSchedule(false); setEditingSchedule(null) }}
-                  onSave={saveScheduleDefinition}
-                />
-              ) : (
-                <div className="mb-5 flex justify-end">
-                  <button
-                    className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-indigo-700"
-                    onClick={() => { setCreatingSchedule(true); setError(null) }}
-                    type="button"
-                  >
-                    Add schedule
-                  </button>
-                </div>
-              )}
-              {schedules.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-border bg-white p-8 text-center text-sm text-muted">
-                  No schedules yet. Add a schedule to begin.
-                </p>
-              ) : (
-                <div className="grid gap-4 lg:grid-cols-2">
-                  {schedules.map((schedule) => (
-                    <article className="rounded-xl border border-border bg-white p-5 shadow-card" key={schedule.id}>
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <h2 className="text-base font-semibold">{schedule.name}</h2>
-                          <p className="mt-1 text-xs font-medium text-muted">{schedule.scheduleType.replaceAll('_', ' ')}</p>
+        <PageLoading label="Loading schedules and holidays…" />
+      ) : activeTab === 'schedules' ? (
+        <div aria-label="Schedules" id="tabpanel-schedules" role="tabpanel">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] text-slate-500">
+              {schedules.length} schedule{schedules.length === 1 ? '' : 's'} configured
+            </p>
+            <Button
+              icon={Plus}
+              onClick={() => {
+                setCreatingSchedule(true)
+                setError(null)
+              }}
+              variant="primary"
+            >
+              Add schedule
+            </Button>
+          </div>
+          {schedules.length === 0 ? (
+            <Card>
+              <EmptyState
+                description="Create a fixed or flexible schedule, then assign it to active employees."
+                icon={CalendarDays}
+                title="No schedules yet"
+              />
+            </Card>
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {schedules.map((schedule) => (
+                <Card key={schedule.id}>
+                  <CardHeader
+                    action={
+                      <StatusBadge status={schedule.active ? 'ACTIVE' : 'INACTIVE'} />
+                    }
+                    description={scheduleTypeLabels[schedule.scheduleType]}
+                    icon={CalendarDays}
+                    title={schedule.name}
+                  />
+                  <CardBody className="space-y-4">
+                    <dl className="grid grid-cols-2 gap-3">
+                      {[
+                        ['Working days', formatDays(schedule.workingDays)],
+                        ['Hours', formatScheduleHours(schedule)],
+                        ['Allowed window', formatWindow(schedule.allowedStartTime, schedule.allowedEndTime)],
+                        [
+                          'Grace period',
+                          schedule.gracePeriodMinutes === null
+                            ? 'Not configured'
+                            : `${schedule.gracePeriodMinutes} minutes`,
+                        ],
+                      ].map(([label, value]) => (
+                        <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3" key={label}>
+                          <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                            {label}
+                          </dt>
+                          <dd className="mt-1 text-[13px] font-medium text-slate-700">{value}</dd>
                         </div>
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${schedule.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                          {schedule.active ? 'Active' : 'Inactive'}
-                        </span>
-                      </div>
-                      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                        <div><dt className="text-xs text-muted">Working days</dt><dd className="mt-1">{formatDays(schedule.workingDays)}</dd></div>
-                        <div><dt className="text-xs text-muted">Hours</dt><dd className="mt-1">{formatScheduleHours(schedule)}</dd></div>
-                        <div><dt className="text-xs text-muted">Allowed window</dt><dd className="mt-1">{formatWindow(schedule.allowedStartTime, schedule.allowedEndTime)}</dd></div>
-                        <div><dt className="text-xs text-muted">Grace period</dt><dd className="mt-1">{schedule.gracePeriodMinutes === null ? 'Not configured' : `${schedule.gracePeriodMinutes} minutes`}</dd></div>
-                      </dl>
-                      <div className="mt-5 flex flex-wrap gap-2">
-                        <button className="min-h-9 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50" onClick={() => startScheduleEdit(schedule)} type="button">Edit</button>
-                        <button className="min-h-9 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50" onClick={() => void toggleSchedule(schedule)} type="button">{schedule.active ? 'Deactivate' : 'Activate'}</button>
-                        <button className="min-h-9 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50" onClick={() => void openAssignments(schedule.id)} type="button">Assignments</button>
-                      </div>
-                      {selectedScheduleId === schedule.id && (
-                        <div className="mt-5 border-t border-border pt-4">
-                          <h3 className="text-sm font-semibold">Employee assignments</h3>
-                          <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={submitAssignment}>
-                            <label className="text-xs font-medium">
-                              Employee
-                              <select className="mt-1 min-h-10 w-full rounded-lg border border-border bg-white px-2 text-sm" required value={assignmentEmployeeId} onChange={(event) => setAssignmentEmployeeId(event.target.value)}>
-                                <option value="">Choose employee</option>
-                                {employees.map((employee) => (
-                                  <option key={employee.id} value={employee.id}>{employee.employeeCode} — {employee.firstName} {employee.lastName}</option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="text-xs font-medium">
-                              Effective from
-                              <input className="mt-1 min-h-10 w-full rounded-lg border border-border px-2 text-sm" required type="date" value={effectiveFrom} onChange={(event) => setEffectiveFrom(event.target.value)} />
-                            </label>
-                            <label className="text-xs font-medium">
-                              Effective to (inclusive, optional)
-                              <input className="mt-1 min-h-10 w-full rounded-lg border border-border px-2 text-sm" type="date" min={effectiveFrom || undefined} value={effectiveTo} onChange={(event) => setEffectiveTo(event.target.value)} />
-                            </label>
-                            <button className="mt-auto min-h-10 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-60" disabled={saving || !schedule.active || employees.length === 0} type="submit">
-                              Assign schedule
-                            </button>
-                          </form>
-                          {employees.length === 0 && <p className="mt-2 text-xs text-muted">No active employees are available to assign.</p>}
-                          {assignments.length === 0 ? (
-                            <p className="mt-4 text-sm text-muted">No assignments for this schedule.</p>
-                          ) : (
-                            <ul className="mt-4 divide-y divide-border">
-                              {assignments.map((assignment) => (
-                                <li className="py-3 text-sm" key={assignment.id}>
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-medium">{assignment.employeeCode} — {assignment.employeeName}</span>
-                                    <span className="text-xs text-muted">{assignment.effectiveFrom} to {assignment.effectiveTo ?? 'Open-ended'}</span>
-                                  </div>
-                                  {assignment.effectiveTo === null && (
-                                    <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(event) => void submitEndDate(event, assignment.id)}>
-                                      <label className="text-xs font-medium">
-                                        End date (inclusive)
-                                        <input
-                                          className="mt-1 block min-h-9 rounded-lg border border-border px-2 text-sm"
-                                          min={assignment.effectiveFrom}
-                                          required
-                                          type="date"
-                                          value={endDates[assignment.id] ?? ''}
-                                          onChange={(event) => setEndDates((current) => ({ ...current, [assignment.id]: event.target.value }))}
-                                        />
-                                      </label>
-                                      <button className="min-h-9 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50" disabled={saving} type="submit">Set end date</button>
-                                    </form>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {selectedSchedule && <p className="mt-3 text-xs text-muted">Assignment date ranges are inclusive. Close an open assignment before creating a non-overlapping replacement.</p>}
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
+                      ))}
+                    </dl>
+                    <div className="flex flex-wrap gap-2">
+                      <Button icon={Pencil} onClick={() => startScheduleEdit(schedule)} size="sm">
+                        Edit
+                      </Button>
+                      <Button
+                        icon={Users}
+                        onClick={() => void openAssignments(schedule.id)}
+                        size="sm"
+                        variant="primary"
+                      >
+                        Assignments
+                      </Button>
+                      <Button
+                        onClick={() => void toggleSchedule(schedule)}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        {schedule.active ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    </div>
+                  </CardBody>
+                </Card>
+              ))}
             </div>
           )}
-
-          {activeTab === 'holidays' && (
-            <div role="tabpanel" aria-label="Holidays">
-              {(creatingHoliday || editingHoliday) ? (
-                <HolidayEditor
-                  employees={employees}
-                  initial={editingHoliday}
-                  saving={saving}
-                  onCancel={() => { setCreatingHoliday(false); setEditingHoliday(null) }}
-                  onSave={saveHolidayDefinition}
-                />
-              ) : (
-                <div className="mb-5 flex justify-end">
-                  <button
-                    className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-indigo-700"
-                    onClick={() => { setCreatingHoliday(true); setError(null) }}
-                    type="button"
-                  >
-                    Add holiday
-                  </button>
+        </div>
+      ) : (
+        <div aria-label="Holidays" id="tabpanel-holidays" role="tabpanel">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] text-slate-500">
+              {holidays.length} holiday{holidays.length === 1 ? '' : 's'} recorded
+            </p>
+            <Button
+              icon={Plus}
+              onClick={() => {
+                setCreatingHoliday(true)
+                setError(null)
+              }}
+              variant="primary"
+            >
+              Add holiday
+            </Button>
+          </div>
+          <div className="mb-5 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)]">
+            <Calendar
+              ariaLabel={`Holiday calendar for ${formatMonth(calendarMonth)}`}
+              events={calendarEvents}
+              month={calendarMonth}
+              onMonthChange={setCalendarMonth}
+            />
+            <Card>
+              <CardHeader
+                description="Active holidays on the calendar."
+                icon={CalendarRange}
+                title="Holiday summary"
+              />
+              <CardBody className="space-y-3">
+                <div className="rounded-xl border border-brand-100 bg-brand-50/60 p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-brand-700">
+                    Active holidays
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-ink tabular">{upcomingHolidays}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Global holidays apply to every employee. Scoped holidays appear in amber.
+                  </p>
                 </div>
-              )}
-              {holidays.length === 0 && (
-                <p className="rounded-xl border border-dashed border-border bg-white p-8 text-center text-sm text-muted">
-                  No holidays yet. Add a holiday to begin the calendar.
+                <p className="text-xs leading-5 text-slate-500">
+                  Deactivate a holiday to hide it from the calendar. Historical records keep their
+                  original dates.
                 </p>
-              )}
-              <section aria-labelledby="holiday-calendar-heading" className="mb-6 rounded-xl border border-border bg-white p-4 shadow-card">
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <button
-                    aria-label="Previous month"
-                    className="min-h-9 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-slate-50"
-                    onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))}
-                    type="button"
-                  >
-                    Previous
-                  </button>
-                  <h2 className="text-base font-semibold" id="holiday-calendar-heading">
-                    {formatCalendarMonth(calendarMonth)}
-                  </h2>
-                  <button
-                    aria-label="Next month"
-                    className="min-h-9 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-slate-50"
-                    onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))}
-                    type="button"
-                  >
-                    Next
-                  </button>
-                </div>
+              </CardBody>
+            </Card>
+          </div>
+
+          {holidays.length > 0 ? (
+            <Card>
+              <CardHeader
+                description="Every holiday with its scope and status."
+                icon={CalendarDays}
+                title="Holiday records"
+              />
+              <CardBody className="p-0">
                 <div className="overflow-x-auto">
-                  <table
-                    aria-label={`Holiday calendar for ${formatCalendarMonth(calendarMonth)}`}
-                    className="w-full min-w-[630px] table-fixed border-collapse text-left text-sm"
-                  >
-                    <thead>
+                  <table className="w-full min-w-[720px] text-left">
+                    <caption className="sr-only">Holiday records</caption>
+                    <thead className="bg-slate-50/80">
                       <tr>
-                        {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((day) => (
-                          <th className="border border-border bg-slate-50 px-2 py-2 text-xs font-semibold text-muted" key={day} scope="col">{day}</th>
-                        ))}
+                        {['Date', 'Holiday', 'Type', 'Applies to', 'Status', 'Actions'].map(
+                          (heading) => (
+                            <th
+                              className="whitespace-nowrap border-b border-slate-200 px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500"
+                              key={heading}
+                              scope="col"
+                            >
+                              {heading}
+                            </th>
+                          ),
+                        )}
                       </tr>
                     </thead>
-                    <tbody>
-                      {calendarRows(calendarMonth).map((week, weekIndex) => (
-                        <tr key={weekIndex}>
-                          {week.map((day, dayIndex) => {
-                            const dayHolidays = day === null
-                              ? []
-                              : holidays.filter((holiday) => holiday.active
-                                && holiday.holidayDate === calendarDateKey(calendarMonth, day))
-                            return (
-                              <td className="h-24 border border-border p-2 align-top" key={`${weekIndex}-${dayIndex}`}>
-                                {day !== null && (
-                                  <>
-                                    <span className="text-xs font-medium text-ink">{day}</span>
-                                    <ul className="mt-1 space-y-1">
-                                      {dayHolidays.map((holiday) => (
-                                        <li className="truncate rounded bg-indigo-50 px-1.5 py-1 text-[11px] font-medium text-primary" key={holiday.id} title={`${holiday.name} (${holiday.holidayType})`}>
-                                          {holiday.name}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </>
-                                )}
-                              </td>
-                            )
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-              {holidays.length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-card">
-                  <table className="w-full min-w-[700px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-muted">
-                      <tr><th className="px-4 py-3">Date</th><th className="px-4 py-3">Holiday</th><th className="px-4 py-3">Type</th><th className="px-4 py-3">Applies to</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Actions</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
+                    <tbody className="divide-y divide-slate-100">
                       {holidays.map((holiday) => (
-                        <tr key={holiday.id}>
-                          <td className="px-4 py-3">{holiday.holidayDate}</td>
-                          <td className="px-4 py-3 font-medium">{holiday.name}</td>
-                          <td className="px-4 py-3">{holiday.holidayType}</td>
-                          <td className="px-4 py-3">{holiday.appliesGlobally ? 'Everyone' : holiday.employees.map((employee) => employee.employeeCode).join(', ')}</td>
-                          <td className="px-4 py-3">{holiday.active ? 'Active' : 'Inactive'}</td>
+                        <tr className="transition-colors hover:bg-slate-50/70" key={holiday.id}>
+                          <td className="whitespace-nowrap px-4 py-3 text-[13px] font-medium text-slate-700 tabular">
+                            {holiday.holidayDate}
+                          </td>
+                          <td className="px-4 py-3 text-[13px] font-semibold text-ink">
+                            {holiday.name}
+                          </td>
+                          <td className="px-4 py-3 text-[13px] text-slate-600">
+                            {holiday.holidayType}
+                          </td>
+                          <td className="max-w-52 px-4 py-3 text-[13px] text-slate-600">
+                            {holiday.appliesGlobally
+                              ? 'Everyone'
+                              : holiday.employees
+                                  .map((employee) => employee.employeeCode)
+                                  .join(', ')}
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusBadge status={holiday.active ? 'ACTIVE' : 'INACTIVE'} />
+                          </td>
                           <td className="px-4 py-3">
                             <div className="flex gap-2">
-                              <button className="rounded border border-border px-2 py-1 text-xs font-semibold hover:bg-slate-50" onClick={() => startHolidayEdit(holiday)} type="button">Edit</button>
-                              <button className="rounded border border-border px-2 py-1 text-xs font-semibold hover:bg-slate-50" onClick={() => void toggleHoliday(holiday)} type="button">{holiday.active ? 'Deactivate' : 'Activate'}</button>
+                              <Button onClick={() => startHolidayEdit(holiday)} size="sm">
+                                Edit
+                              </Button>
+                              <Button
+                                onClick={() => void toggleHoliday(holiday)}
+                                size="sm"
+                                variant="ghost"
+                              >
+                                {holiday.active ? 'Deactivate' : 'Activate'}
+                              </Button>
                             </div>
                           </td>
                         </tr>
@@ -546,12 +547,191 @@ function ScheduleManagement({ onBack }: { onBack: () => void }) {
                     </tbody>
                   </table>
                 </div>
-              )}
-            </div>
+              </CardBody>
+            </Card>
+          ) : (
+            <Card>
+              <EmptyState
+                description="Add the first company holiday to begin the calendar."
+                icon={CalendarRange}
+                title="No holidays yet"
+              />
+            </Card>
           )}
-        </>
+        </div>
       )}
-    </section>
+
+      <Modal
+        description="Fixed shifts track exact start and end times. Flexible schedules track required duration."
+        onClose={() => {
+          setCreatingSchedule(false)
+          setEditingSchedule(null)
+        }}
+        open={creatingSchedule || editingSchedule !== null}
+        size="lg"
+        title={editingSchedule ? 'Edit schedule' : 'Create schedule'}
+      >
+        {(creatingSchedule || editingSchedule) && (
+          <ScheduleEditor
+            initial={editingSchedule}
+            key={editingSchedule?.id ?? 'new'}
+            onCancel={() => {
+              setCreatingSchedule(false)
+              setEditingSchedule(null)
+            }}
+            onSave={saveScheduleDefinition}
+            saving={saving}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        description={
+          selectedSchedule
+            ? `${selectedSchedule.name} · assignment date ranges are inclusive.`
+            : undefined
+        }
+        onClose={() => {
+          setSelectedScheduleId(null)
+          setAssignments([])
+          setAssignmentError(null)
+        }}
+        open={selectedScheduleId !== null}
+        size="lg"
+        title="Employee assignments"
+      >
+        {selectedSchedule && (
+          <div className="space-y-5">
+            <form className="grid gap-4 sm:grid-cols-2" onSubmit={(event) => void submitAssignment(event)}>
+              <SelectField
+                id="assignment-employee"
+                label="Employee"
+                onChange={(event) => setAssignmentEmployeeId(event.target.value)}
+                required
+                value={assignmentEmployeeId}
+              >
+                <option value="">Choose employee</option>
+                {employees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.employeeCode} — {employee.firstName} {employee.lastName}
+                  </option>
+                ))}
+              </SelectField>
+              <DateField
+                id="assignment-effective-from"
+                label="Effective from"
+                onChange={(event) => setEffectiveFrom(event.target.value)}
+                required
+                value={effectiveFrom}
+              />
+              <DateField
+                id="assignment-effective-to"
+                label="Effective to (inclusive, optional)"
+                min={effectiveFrom || undefined}
+                onChange={(event) => setEffectiveTo(event.target.value)}
+                value={effectiveTo}
+              />
+              <div className="flex items-end">
+                <Button
+                  className="w-full"
+                  disabled={saving || !selectedSchedule.active || employees.length === 0}
+                  isLoading={saving}
+                  type="submit"
+                  variant="primary"
+                >
+                  Assign schedule
+                </Button>
+              </div>
+              {employees.length === 0 && (
+                <p className="text-xs text-slate-500 sm:col-span-2">
+                  No active employees are available to assign.
+                </p>
+              )}
+            </form>
+
+            {assignmentError && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-800" role="alert">
+                {assignmentError}
+              </p>
+            )}
+
+            <section aria-label="Current assignments">
+              <h3 className="text-[13px] font-semibold text-ink">Current assignments</h3>
+              {assignments.length === 0 ? (
+                <p className="mt-2 rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-[13px] text-muted">
+                  No assignments for this schedule.
+                </p>
+              ) : (
+                <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {assignments.map((assignment) => (
+                    <li className="px-4 py-3" key={assignment.id}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-ink">
+                          {assignment.employeeCode} — {assignment.employeeName}
+                        </span>
+                        <span className="text-xs text-slate-500 tabular">
+                          {assignment.effectiveFrom} to {assignment.effectiveTo ?? 'Open-ended'}
+                        </span>
+                      </div>
+                      {assignment.effectiveTo === null && (
+                        <form
+                          className="mt-2 flex flex-wrap items-end gap-2"
+                          onSubmit={(event) => void submitEndDate(event, assignment.id)}
+                        >
+                          <DateField
+                            className="min-h-9"
+                            containerClassName="w-52"
+                            id={`assignment-end-${assignment.id}`}
+                            label="End date (inclusive)"
+                            min={assignment.effectiveFrom}
+                            onChange={(event) =>
+                              setEndDates((current) => ({
+                                ...current,
+                                [assignment.id]: event.target.value,
+                              }))
+                            }
+                            required
+                            value={endDates[assignment.id] ?? ''}
+                          />
+                          <Button disabled={saving} size="sm" type="submit" variant="secondary">
+                            Set end date
+                          </Button>
+                        </form>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        description="Global holidays apply to everyone. Scoped holidays apply only to selected employees."
+        onClose={() => {
+          setCreatingHoliday(false)
+          setEditingHoliday(null)
+        }}
+        open={creatingHoliday || editingHoliday !== null}
+        size="lg"
+        title={editingHoliday ? 'Edit holiday' : 'Add holiday'}
+      >
+        {(creatingHoliday || editingHoliday) && (
+          <HolidayEditor
+            employees={employees}
+            initial={editingHoliday}
+            key={editingHoliday?.id ?? 'new'}
+            onCancel={() => {
+              setCreatingHoliday(false)
+              setEditingHoliday(null)
+            }}
+            onSave={saveHolidayDefinition}
+            saving={saving}
+          />
+        )}
+      </Modal>
+    </div>
   )
 }
 
@@ -573,7 +753,9 @@ function ScheduleEditor({
   const [requiredMinutes, setRequiredMinutes] = useState(initial?.requiredMinutes?.toString() ?? '')
   const [allowedStartTime, setAllowedStartTime] = useState(initial?.allowedStartTime ?? '')
   const [allowedEndTime, setAllowedEndTime] = useState(initial?.allowedEndTime ?? '')
-  const [gracePeriodMinutes, setGracePeriodMinutes] = useState(initial?.gracePeriodMinutes?.toString() ?? '')
+  const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
+    initial?.gracePeriodMinutes?.toString() ?? '',
+  )
   const [workingDays, setWorkingDays] = useState<number[]>(initial?.workingDays ?? [1, 2, 3, 4, 5])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -586,63 +768,138 @@ function ScheduleEditor({
       requiredMinutes: scheduleType === 'FIXED' ? null : Number(requiredMinutes),
       allowedStartTime: allowedStartTime || null,
       allowedEndTime: allowedEndTime || null,
-      gracePeriodMinutes: gracePeriodMinutes === '' ? null : Number(gracePeriodMinutes),
+      gracePeriodMinutes: gracePeriodMinutes === '' ? 10 : Number(gracePeriodMinutes),
       workingDays: [...workingDays].sort((a, b) => a - b),
     })
   }
 
   function toggleDay(day: number) {
-    setWorkingDays((current) => current.includes(day)
-      ? current.filter((value) => value !== day)
-      : [...current, day])
+    setWorkingDays((current) =>
+      current.includes(day) ? current.filter((value) => value !== day) : [...current, day],
+    )
   }
 
   return (
-    <form className="mb-6 rounded-xl border border-border bg-white p-5 shadow-card" onSubmit={(event) => void submit(event)}>
-      <h2 className="text-lg font-semibold">{initial ? 'Edit schedule' : 'Create schedule'}</h2>
-      {initial && <p className="mt-2 text-xs text-muted">A schedule with assignment history cannot be changed. Create a new schedule to preserve prior assignment meaning.</p>}
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-medium">
-          Schedule name
-          <input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" maxLength={120} required value={name} onChange={(event) => setName(event.target.value)} />
-        </label>
-        <label className="text-sm font-medium">
-          Schedule type
-          <select className="mt-1 min-h-10 w-full rounded-lg border border-border bg-white px-3" value={scheduleType} onChange={(event) => setScheduleType(event.target.value as ScheduleType)}>
-            <option value="FIXED">Fixed shift</option>
-            <option value="FLEXIBLE_DAILY">Flexible daily hours</option>
-            <option value="FLEXIBLE_WEEKLY">Flexible weekly hours</option>
-          </select>
-        </label>
+    <form className="space-y-5" onSubmit={(event) => void submit(event)}>
+      {initial && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800">
+          A schedule with assignment history should not be changed. Create a new schedule to
+          preserve the meaning of prior assignments.
+        </p>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextInput
+          data-autofocus
+          id="schedule-name"
+          label="Schedule name"
+          maxLength={120}
+          onChange={(event) => setName(event.target.value)}
+          required
+          value={name}
+        />
+        <SelectField
+          id="schedule-type"
+          label="Schedule type"
+          onChange={(event) => setScheduleType(event.target.value as ScheduleType)}
+          value={scheduleType}
+        >
+          {(Object.keys(scheduleTypeLabels) as ScheduleType[]).map((type) => (
+            <option key={type} value={type}>
+              {scheduleTypeLabels[type]}
+            </option>
+          ))}
+        </SelectField>
         {scheduleType === 'FIXED' ? (
           <>
-            <label className="text-sm font-medium">Shift start<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" required type="time" value={fixedStartTime} onChange={(event) => setFixedStartTime(event.target.value)} /></label>
-            <label className="text-sm font-medium">Shift end<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" required type="time" value={fixedEndTime} onChange={(event) => setFixedEndTime(event.target.value)} /></label>
+            <TimeField
+              id="schedule-start"
+              label="Shift start"
+              onChange={(event) => setFixedStartTime(event.target.value)}
+              required
+              value={fixedStartTime}
+            />
+            <TimeField
+              id="schedule-end"
+              label="Shift end"
+              onChange={(event) => setFixedEndTime(event.target.value)}
+              required
+              value={fixedEndTime}
+            />
           </>
         ) : (
-          <label className="text-sm font-medium">
-            Required minutes {scheduleType === 'FLEXIBLE_WEEKLY' ? 'per week' : 'per working day'}
-            <input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" min={1} required type="number" value={requiredMinutes} onChange={(event) => setRequiredMinutes(event.target.value)} />
-          </label>
+          <TextInput
+            containerClassName="sm:col-span-2"
+            hint={
+              scheduleType === 'FLEXIBLE_WEEKLY'
+                ? 'Total required minutes across the working week.'
+                : 'Required minutes for every working day.'
+            }
+            id="schedule-required-minutes"
+            label={
+              scheduleType === 'FLEXIBLE_WEEKLY'
+                ? 'Required minutes per week'
+                : 'Required minutes per working day'
+            }
+            min={1}
+            onChange={(event) => setRequiredMinutes(event.target.value)}
+            required
+            type="number"
+            value={requiredMinutes}
+          />
         )}
-        <label className="text-sm font-medium">Allowed start time (optional)<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" type="time" value={allowedStartTime} onChange={(event) => setAllowedStartTime(event.target.value)} /></label>
-        <label className="text-sm font-medium">Allowed end time (optional)<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" type="time" value={allowedEndTime} onChange={(event) => setAllowedEndTime(event.target.value)} /></label>
-        <label className="text-sm font-medium">Grace period in minutes (optional)<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" min={0} type="number" value={gracePeriodMinutes} onChange={(event) => setGracePeriodMinutes(event.target.value)} /></label>
+        <TimeField
+          id="schedule-allowed-start"
+          label="Allowed start time (optional)"
+          onChange={(event) => setAllowedStartTime(event.target.value)}
+          value={allowedStartTime}
+        />
+        <TimeField
+          id="schedule-allowed-end"
+          label="Allowed end time (optional)"
+          onChange={(event) => setAllowedEndTime(event.target.value)}
+          value={allowedEndTime}
+        />
+        <TextInput
+          containerClassName="sm:col-span-2"
+          hint="Minutes after the scheduled start before lateness is recorded."
+          id="schedule-grace"
+          label="Grace period in minutes (optional)"
+          min={0}
+          onChange={(event) => setGracePeriodMinutes(event.target.value)}
+          type="number"
+          value={gracePeriodMinutes}
+        />
       </div>
-      <fieldset className="mt-5">
-        <legend className="text-sm font-medium">Working days (ISO: Monday through Sunday)</legend>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+
+      <fieldset>
+        <legend className="text-[13px] font-medium text-slate-700">
+          Working days (ISO: Monday through Sunday)
+        </legend>
+        <div className="mt-2 flex flex-wrap gap-2">
           {WEEKDAYS.map((day) => (
-            <label className="inline-flex items-center gap-2 text-sm" key={day.value}>
-              <input checked={workingDays.includes(day.value)} onChange={() => toggleDay(day.value)} type="checkbox" />
+            <label
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[13px] font-medium text-slate-600 transition has-[:checked]:border-brand-300 has-[:checked]:bg-brand-50 has-[:checked]:text-brand-800"
+              key={day.value}
+            >
+              <input
+                checked={workingDays.includes(day.value)}
+                className="size-4 rounded border-slate-300 text-primary accent-primary focus:ring-2 focus:ring-primary focus:ring-offset-1"
+                onChange={() => toggleDay(day.value)}
+                type="checkbox"
+              />
               {day.label}
             </label>
           ))}
         </div>
       </fieldset>
-      <div className="mt-5 flex gap-2">
-        <button className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? 'Saving…' : initial ? 'Save changes' : 'Create schedule'}</button>
-        <button className="min-h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-slate-50" onClick={onCancel} type="button">Cancel</button>
+
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-5">
+        <Button disabled={saving} onClick={onCancel} variant="secondary">
+          Cancel
+        </Button>
+        <Button isLoading={saving} type="submit" variant="primary">
+          {initial ? 'Save changes' : 'Create schedule'}
+        </Button>
       </div>
     </form>
   )
@@ -665,7 +922,9 @@ function HolidayEditor({
   const [name, setName] = useState(initial?.name ?? '')
   const [holidayType, setHolidayType] = useState(initial?.holidayType ?? '')
   const [appliesGlobally, setAppliesGlobally] = useState(initial?.appliesGlobally ?? true)
-  const [employeeIds, setEmployeeIds] = useState<number[]>(initial?.employees.map((employee) => employee.id) ?? [])
+  const [employeeIds, setEmployeeIds] = useState<number[]>(
+    initial?.employees.map((employee) => employee.id) ?? [],
+  )
   const [scopeError, setScopeError] = useState<string | null>(null)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -685,33 +944,73 @@ function HolidayEditor({
   }
 
   function toggleEmployee(employeeId: number) {
-    setEmployeeIds((current) => current.includes(employeeId)
-      ? current.filter((id) => id !== employeeId)
-      : [...current, employeeId])
+    setEmployeeIds((current) =>
+      current.includes(employeeId)
+        ? current.filter((id) => id !== employeeId)
+        : [...current, employeeId],
+    )
   }
 
   return (
-    <form className="mb-6 rounded-xl border border-border bg-white p-5 shadow-card" onSubmit={(event) => void submit(event)}>
-      <h2 className="text-lg font-semibold">{initial ? 'Edit holiday' : 'Add holiday'}</h2>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-medium">Holiday date<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" required type="date" value={holidayDate} onChange={(event) => setHolidayDate(event.target.value)} /></label>
-        <label className="text-sm font-medium">Holiday name<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" maxLength={160} required value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <label className="text-sm font-medium">Holiday type<input className="mt-1 min-h-10 w-full rounded-lg border border-border px-3" maxLength={40} required value={holidayType} onChange={(event) => setHolidayType(event.target.value)} /></label>
+    <form className="space-y-5" onSubmit={(event) => void submit(event)}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <DateField
+          data-autofocus
+          id="holiday-date"
+          label="Holiday date"
+          onChange={(event) => setHolidayDate(event.target.value)}
+          required
+          value={holidayDate}
+        />
+        <TextInput
+          id="holiday-name"
+          label="Holiday name"
+          maxLength={160}
+          onChange={(event) => setName(event.target.value)}
+          required
+          value={name}
+        />
+        <TextInput
+          containerClassName="sm:col-span-2"
+          id="holiday-type"
+          label="Holiday type"
+          maxLength={40}
+          onChange={(event) => setHolidayType(event.target.value)}
+          placeholder="Company, Regional, Public…"
+          required
+          value={holidayType}
+        />
       </div>
-      <label className="mt-4 inline-flex items-center gap-2 text-sm font-medium">
-        <input checked={appliesGlobally} onChange={(event) => { setAppliesGlobally(event.target.checked); setScopeError(null) }} type="checkbox" />
-        Applies to all employees
-      </label>
+
+      <CheckboxField
+        checked={appliesGlobally}
+        description="Global holidays appear for every employee on the calendar."
+        id="holiday-global"
+        label="Applies to all employees"
+        onChange={(event) => {
+          setAppliesGlobally(event.target.checked)
+          setScopeError(null)
+        }}
+      />
+
       {!appliesGlobally && (
-        <fieldset className="mt-4 rounded-lg border border-border p-3">
-          <legend className="px-1 text-sm font-medium">Select employees</legend>
+        <fieldset className="rounded-xl border border-slate-200 p-4">
+          <legend className="px-1 text-[13px] font-medium text-slate-700">Select employees</legend>
           {employees.length === 0 ? (
-            <p className="text-sm text-muted">No active employees are available.</p>
+            <p className="text-[13px] text-muted">No active employees are available.</p>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
               {employees.map((employee) => (
-                <label className="inline-flex items-center gap-2 text-sm" key={employee.id}>
-                  <input checked={employeeIds.includes(employee.id)} onChange={() => toggleEmployee(employee.id)} type="checkbox" />
+                <label
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-slate-600 transition hover:bg-slate-50"
+                  key={employee.id}
+                >
+                  <input
+                    checked={employeeIds.includes(employee.id)}
+                    className="size-4 rounded border-slate-300 text-primary accent-primary focus:ring-2 focus:ring-primary focus:ring-offset-1"
+                    onChange={() => toggleEmployee(employee.id)}
+                    type="checkbox"
+                  />
                   {employee.employeeCode} — {employee.firstName} {employee.lastName}
                 </label>
               ))}
@@ -719,51 +1018,40 @@ function HolidayEditor({
           )}
         </fieldset>
       )}
-      {scopeError && <p className="mt-2 text-sm text-rose-700" role="alert">{scopeError}</p>}
-      <div className="mt-5 flex gap-2">
-        <button className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60" disabled={saving} type="submit">{saving ? 'Saving…' : initial ? 'Save changes' : 'Create holiday'}</button>
-        <button className="min-h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-slate-50" onClick={onCancel} type="button">Cancel</button>
+
+      {scopeError && (
+        <p className="text-[13px] font-medium text-red-700" role="alert">
+          {scopeError}
+        </p>
+      )}
+
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-5">
+        <Button disabled={saving} onClick={onCancel} variant="secondary">
+          Cancel
+        </Button>
+        <Button isLoading={saving} type="submit" variant="primary">
+          {initial ? 'Save changes' : 'Create holiday'}
+        </Button>
       </div>
     </form>
   )
 }
 
 function formatDays(days: number[]): string {
-  return days.map((day) => WEEKDAYS.find((weekday) => weekday.value === day)?.label ?? String(day)).join(', ')
+  return days
+    .map((day) => WEEKDAYS.find((weekday) => weekday.value === day)?.label ?? String(day))
+    .join(', ')
 }
 
 function formatScheduleHours(schedule: ScheduleRecord): string {
   if (schedule.scheduleType === 'FIXED') {
-    return `${schedule.fixedStartTime ?? '—'}–${schedule.fixedEndTime ?? '—'}`
+    return `${formatScheduleTime(schedule.fixedStartTime)} – ${formatScheduleTime(schedule.fixedEndTime)}`
   }
   return `${schedule.requiredMinutes ?? '—'} min ${schedule.scheduleType === 'FLEXIBLE_WEEKLY' ? 'per week' : 'per working day'}`
 }
 
 function formatWindow(start: string | null, end: string | null): string {
-  return start && end ? `${start}–${end}` : 'No window'
+  return start && end
+    ? `${formatScheduleTime(start)} – ${formatScheduleTime(end)}`
+    : 'No window'
 }
-
-function formatCalendarMonth(month: Date): string {
-  return new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(month)
-}
-
-function calendarRows(month: Date): Array<Array<number | null>> {
-  const year = month.getFullYear()
-  const monthIndex = month.getMonth()
-  const firstWeekday = new Date(year, monthIndex, 1).getDay()
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
-  const totalCells = Math.ceil((firstWeekday + daysInMonth) / 7) * 7
-  const cells = Array.from({ length: totalCells }, (_, index) => {
-    const day = index - firstWeekday + 1
-    return day > 0 && day <= daysInMonth ? day : null
-  })
-  return Array.from({ length: totalCells / 7 }, (_, index) => cells.slice(index * 7, index * 7 + 7))
-}
-
-function calendarDateKey(month: Date, day: number): string {
-  const monthNumber = String(month.getMonth() + 1).padStart(2, '0')
-  const dayNumber = String(day).padStart(2, '0')
-  return `${month.getFullYear()}-${monthNumber}-${dayNumber}`
-}
-
-export default ScheduleManagement

@@ -48,7 +48,7 @@ public class Schedule {
     private LocalTime allowedEndTime;
 
     @Column(name = "grace_period_minutes")
-    private Integer gracePeriodMinutes;
+        private Integer gracePeriodMinutes = 10;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "schedule_working_day", joinColumns = @JoinColumn(name = "schedule_id"))

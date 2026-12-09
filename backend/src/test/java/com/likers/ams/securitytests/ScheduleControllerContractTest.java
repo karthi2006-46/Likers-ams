@@ -38,7 +38,16 @@ import static org.mockito.ArgumentMatchers.isNull;
 
 import java.util.List;
 
-@SpringBootTest(classes = ScheduleControllerContractTest.TestApplication.class)
+@SpringBootTest(
+        classes = ScheduleControllerContractTest.TestApplication.class,
+        properties = {
+                "ams.security.session.absolute-timeout=8h",
+                "ams.security.login.max-failed-attempts=5",
+                "ams.security.login.lockout-duration=15m",
+                "ams.security.password.minimum-length=12",
+                "ams.security.sessionCookie.secure=false"
+        }
+)
 @AutoConfigureMockMvc
 class ScheduleControllerContractTest {
     @Autowired

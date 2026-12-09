@@ -26,7 +26,6 @@ import java.util.Set;
 
 @RestController
 @RequestMapping("/api/v1/employees")
-@PreAuthorize("hasRole('ADMIN')")
 public class EmployeeController {
     private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> SORTABLE_FIELDS = Set.of(
@@ -48,6 +47,7 @@ public class EmployeeController {
     }
 
     @GetMapping
+            @PreAuthorize("hasRole('ADMIN')")
     public EmployeePageResponse list(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Boolean active,
@@ -69,6 +69,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/{employeeId}")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public EmployeeResponse get(@PathVariable Long employeeId) {
         return employeeManagementService.get(employeeId);
     }
@@ -83,6 +84,7 @@ public class EmployeeController {
     }
 
     @PutMapping("/{employeeId}")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public EmployeeResponse update(
             @PathVariable Long employeeId,
             @Valid @RequestBody EmployeeUpdateRequest request,
@@ -92,6 +94,7 @@ public class EmployeeController {
     }
 
     @PatchMapping("/{employeeId}/active")
+        @PreAuthorize("#employeeId == authentication.principal.employeeId or hasRole('ADMIN')")
     public EmployeeResponse setActive(
             @PathVariable Long employeeId,
             @Valid @RequestBody EmployeeActiveRequest request,

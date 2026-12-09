@@ -48,7 +48,8 @@ class PasswordChangeServiceTest {
         securityProperties = new AmsSecurityProperties(
                 new AmsSecurityProperties.Session(Duration.ofHours(8)),
                 new AmsSecurityProperties.Login(5, Duration.ofMinutes(15)),
-                new AmsSecurityProperties.Password(12)
+                    new AmsSecurityProperties.Password(12),
+                    new AmsSecurityProperties.SessionCookie(false)
         );
         service = new PasswordChangeService(
                 employeeAccountRepository,

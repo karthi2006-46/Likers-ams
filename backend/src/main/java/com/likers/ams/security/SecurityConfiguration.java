@@ -2,12 +2,12 @@ package com.likers.ams.security;
 
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.AuthEventService;
+import com.likers.ams.auth.AuthEventLogoutHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -26,10 +26,6 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
-import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
-import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
-import org.springframework.security.web.authentication.session.RegisterSessionAuthenticationStrategy;
-import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
@@ -37,8 +33,17 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.RegisterSessionAuthenticationStrategy;
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
 import jakarta.servlet.http.HttpSessionListener;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
+import org.springframework.http.MediaType;
 
 import java.util.List;
 import java.time.Clock;
@@ -107,6 +112,11 @@ public class SecurityConfiguration {
         return new HttpSessionEventPublisher();
     }
 
+        @Bean
+        AuthEventLogoutHandler authEventLogoutHandler(AuthEventService authEventService) {
+            return new AuthEventLogoutHandler(authEventService);
+        }
+
     @Bean
     ServletListenerRegistrationBean<HttpSessionListener> sessionLifecycleListenerRegistration(
             AuthEventService authEventService
@@ -120,8 +130,8 @@ public class SecurityConfiguration {
             CsrfTokenRepository csrfTokenRepository,
             SecurityContextRepository securityContextRepository,
             SessionRegistry sessionRegistry,
-            AbsoluteSessionExpirationFilter absoluteSessionExpirationFilter,
-            ObjectProvider<LogoutHandler> logoutHandlers
+                AbsoluteSessionExpirationFilter absoluteSessionExpirationFilter,
+                AuthEventLogoutHandler authEventLogoutHandler
     ) throws Exception {
         return http
                 .csrf(csrf -> csrf
@@ -131,7 +141,7 @@ public class SecurityConfiguration {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId())
-                        .maximumSessions(-1)
+                                        .maximumSessions(1)
                         .sessionRegistry(sessionRegistry))
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(apiAuthenticationEntryPoint())
@@ -155,9 +165,9 @@ public class SecurityConfiguration {
                         }))
                 .logout(logout -> {
                     logout.logoutUrl("/api/v1/auth/logout")
+                                            .addLogoutHandler(authEventLogoutHandler)
                             .logoutSuccessHandler((request, response, authentication) ->
                                     response.setStatus(204));
-                    logoutHandlers.orderedStream().forEach(logout::addLogoutHandler);
                 })
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -179,4 +189,23 @@ public class SecurityConfiguration {
             response.getWriter().write("{\"code\":\"FORBIDDEN\",\"message\":\"Access denied.\"}");
         };
     }
+
+        @Bean
+        CorsConfigurationSource corsConfigurationSource() {
+            CorsConfiguration configuration = new CorsConfiguration();
+            configuration.setAllowedOrigins(List.of("http://localhost:3000", "http://localhost:8080"));
+            configuration.setAllowCredentials(true);
+            configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+            configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With"));
+            configuration.setExposedHeaders(List.of("X-CSRF-TOKEN"));
+            configuration.setMaxAge(3600L);
+            UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+            source.registerCorsConfiguration("/**", configuration);
+            return source;
+        }
+
+        @Bean
+        CorsFilter corsFilter() {
+            return new CorsFilter(corsConfigurationSource());
+        }
 }

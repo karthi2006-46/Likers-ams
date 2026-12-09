@@ -62,11 +62,23 @@ public class AttendanceSession {
     @Column(name = "review_reason", length = 500)
     private String reviewReason;
 
+        @Column(name = "corrected_at_utc")
+        private LocalDateTime correctedAtUtc;
+
+        @Column(name = "correction_reason", length = 1000)
+        private String correctionReason;
+
     @Column(name = "created_at_utc", nullable = false)
     private LocalDateTime createdAtUtc;
 
     @Column(name = "updated_at_utc", nullable = false)
     private LocalDateTime updatedAtUtc;
+
+        @Column(name = "attendance_day_status", length = 20)
+        private String attendanceDayStatus; // PRESENT, LATE, HALF_DAY, ABSENT
+
+        @Column(name = "was_late", nullable = false)
+        private boolean wasLate;
 
     public Long getId() {
         return id;
@@ -164,6 +176,22 @@ public class AttendanceSession {
         this.reviewReason = reviewReason;
     }
 
+        public LocalDateTime getCorrectedAtUtc() {
+            return correctedAtUtc;
+        }
+
+        public void setCorrectedAtUtc(LocalDateTime correctedAtUtc) {
+            this.correctedAtUtc = correctedAtUtc;
+        }
+
+        public String getCorrectionReason() {
+            return correctionReason;
+        }
+
+        public void setCorrectionReason(String correctionReason) {
+            this.correctionReason = correctionReason;
+        }
+
     public LocalDateTime getCreatedAtUtc() {
         return createdAtUtc;
     }
@@ -179,4 +207,20 @@ public class AttendanceSession {
     public void setUpdatedAtUtc(LocalDateTime updatedAtUtc) {
         this.updatedAtUtc = updatedAtUtc;
     }
+
+        public String getAttendanceDayStatus() {
+            return attendanceDayStatus;
+        }
+
+        public void setAttendanceDayStatus(String attendanceDayStatus) {
+            this.attendanceDayStatus = attendanceDayStatus;
+        }
+
+        public boolean isWasLate() {
+            return wasLate;
+        }
+
+        public void setWasLate(boolean wasLate) {
+            this.wasLate = wasLate;
+        }
 }

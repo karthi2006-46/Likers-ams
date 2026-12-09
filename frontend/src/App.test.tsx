@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import {
@@ -13,6 +14,7 @@ import {
 import { changePassword, currentUser, getCsrfToken, login, logout } from './api/auth'
 import { listEmployees } from './api/employees'
 import { listHolidays } from './api/holidays'
+import { listNotifications, markNotificationRead } from './api/notifications'
 import { listSchedules } from './api/schedules'
 import { getActiveTaskTimer, listMyTaskAssignments, stopTaskTimer } from './api/tasks'
 
@@ -67,6 +69,11 @@ vi.mock('./api/tasks', () => ({
   updateMyTaskStatus: vi.fn(),
 }))
 
+vi.mock('./api/notifications', () => ({
+  listNotifications: vi.fn(),
+  markNotificationRead: vi.fn(),
+}))
+
 const unauthorized = { response: { status: 401 } }
 const notStartedAttendance = {
   id: null,
@@ -85,7 +92,9 @@ function renderApp() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <App />
+      <MemoryRouter initialEntries={['/']}>
+        <App />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -117,6 +126,21 @@ describe('authentication flow', () => {
       size: 100,
       totalElements: 0,
       totalPages: 0,
+    })
+    vi.mocked(listNotifications).mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 50,
+      totalElements: 0,
+      totalPages: 0,
+    })
+    vi.mocked(markNotificationRead).mockResolvedValue({
+      id: 1,
+      category: 'LEAVE_SCHEDULED',
+      title: 'Leave scheduled',
+      message: 'Your leave is scheduled.',
+      createdAtUtc: '2026-12-05T10:00:00',
+      readAtUtc: '2026-12-05T11:00:00',
     })
     vi.mocked(getAttendanceHistory).mockResolvedValue({
       content: [],
@@ -174,7 +198,7 @@ describe('authentication flow', () => {
     expect(screen.getByText('Attendance has not started.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Clock in' })).toBeInTheDocument()
     expect(clockIn).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: 'Manage schedules and holidays' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Employees' })).not.toBeInTheDocument()
     expect(login).toHaveBeenCalledWith({ loginId: 'employee-1', password: 'correct-password' })
   })
 
@@ -192,7 +216,7 @@ describe('authentication flow', () => {
   })
 
   it('lets an employee stop an active timer even when its task is outside the visible assignment page', async () => {
-    const user = userEvent.setup()
+      const user = userEvent.setup({ delay: 0 })
     vi.mocked(currentUser).mockResolvedValue({
       loginId: 'employee-1',
       role: 'EMPLOYEE',
@@ -210,7 +234,7 @@ describe('authentication flow', () => {
     })
     renderApp()
 
-    await user.click(await screen.findByRole('button', { name: 'My tasks' }))
+    await user.click(await screen.findByRole('link', { name: 'My tasks' }))
     await user.click(await screen.findByRole('button', { name: 'Stop active timer' }))
 
     expect(stopTaskTimer).toHaveBeenCalledWith(44)
@@ -228,7 +252,7 @@ describe('authentication flow', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Login ID' }), 'admin-1')
     await user.type(screen.getByLabelText('Password'), 'correct-password')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    await user.click(await screen.findByRole('button', { name: 'Manage employees' }))
+    await user.click(await screen.findByRole('link', { name: 'Employees' }))
 
     expect(await screen.findByRole('heading', { name: 'Employee management' })).toBeInTheDocument()
     expect(listEmployees).toHaveBeenCalledOnce()
@@ -247,7 +271,7 @@ describe('authentication flow', () => {
     await user.type(screen.getByLabelText('Password'), 'correct-password')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
-    await user.click(await screen.findByRole('button', { name: 'Manage schedules and holidays' }))
+    await user.click(await screen.findByRole('link', { name: 'Schedules & holidays' }))
     expect(await screen.findByRole('heading', { name: 'Schedules and holidays' })).toBeInTheDocument()
     await waitFor(() => {
       expect(listSchedules).toHaveBeenCalledOnce()

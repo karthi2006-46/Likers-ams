@@ -1,6 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowLeft, ChevronLeft, ChevronRight, Pencil, Plus, Search, UserRound } from 'lucide-react'
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  Pencil,
+  Plus,
+  ShieldCheck,
+  UserRound,
+  UserRoundCheck,
+  UserRoundX,
+  Users,
+} from 'lucide-react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import {
@@ -13,6 +21,25 @@ import {
   type EmployeeProfileRequest,
   type EmployeeRecord,
 } from '../../api/employees'
+import { ActionMenu } from '../../components/ui/ActionMenu'
+import { AvatarWithName } from '../../components/ui/Avatar'
+import { StatusBadge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
+import { Card, CardBody, CardHeader } from '../../components/ui/Card'
+import { ConfirmationDialog } from '../../components/ui/Modal'
+import { Modal } from '../../components/ui/Modal'
+import { DashboardStatCard } from '../../components/ui/DashboardStatCard'
+import { DataTable } from '../../components/ui/DataTable'
+import { FilterDropdown } from '../../components/ui/FilterDropdown'
+import {
+  PasswordInput,
+  TextInput,
+} from '../../components/ui/Form'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { Pagination } from '../../components/ui/Pagination'
+import { SearchInput } from '../../components/ui/SearchInput'
+import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
+import { responseMessage } from '../../lib/errors'
 import {
   fitsBcryptPasswordByteLimit,
   MIN_PASSWORD_LENGTH,
@@ -23,18 +50,17 @@ const profileSchema = {
   loginId: z.string().trim().min(1, 'Enter a login ID.').max(100),
   employeeCode: z.string().trim().min(1, 'Enter an employee code.').max(50),
   email: z.string().trim().email('Enter a valid email address.').max(254),
-  firstName: z.string().trim().min(1, 'Enter a first name.').max(100),
-  lastName: z.string().trim().min(1, 'Enter a last name.').max(100),
-  department: z.string().max(100),
-  designation: z.string().max(100),
+  firstName: z.string().trim().min(1, 'Enter a first name.').max(80),
+  lastName: z.string().trim().min(1, 'Enter a last name.').max(80),
+  department: z.string().trim().max(100),
+  designation: z.string().trim().max(100),
 }
 
 const createEmployeeSchema = z.object({
   ...profileSchema,
-  initialPassword: z.string().min(
-    MIN_PASSWORD_LENGTH,
-    `Use at least ${MIN_PASSWORD_LENGTH} characters.`,
-  ),
+  initialPassword: z
+    .string()
+    .min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters.`),
 }).refine((value) => fitsBcryptPasswordByteLimit(value.initialPassword), {
   path: ['initialPassword'],
   message: PASSWORD_BCRYPT_BYTE_LIMIT_MESSAGE,
@@ -49,24 +75,6 @@ type EmployeeFormValues = z.infer<typeof createEmployeeSchema>
 type EmployeeFormMode = 'create' | 'update'
 type EmployeeFilters = { search: string; active?: boolean }
 
-function responseMessage(error: unknown, fallback: string): string {
-  if (
-    typeof error === 'object'
-    && error !== null
-    && 'response' in error
-    && typeof error.response === 'object'
-    && error.response !== null
-    && 'data' in error.response
-    && typeof error.response.data === 'object'
-    && error.response.data !== null
-    && 'message' in error.response.data
-    && typeof error.response.data.message === 'string'
-  ) {
-    return error.response.data.message
-  }
-  return fallback
-}
-
 function profileRequest(values: EmployeeFormValues): EmployeeProfileRequest {
   return {
     loginId: values.loginId,
@@ -79,7 +87,8 @@ function profileRequest(values: EmployeeFormValues): EmployeeProfileRequest {
   }
 }
 
-export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
+export default function EmployeeManagement({ onBack }: { onBack?: () => void } = {}) {
+  void onBack
   const [employees, setEmployees] = useState<EmployeePage | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -97,6 +106,7 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     let active = true
+    setLoading(true)
     listEmployees({
       page,
       size: 20,
@@ -119,7 +129,6 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
   }, [filters, page, reloadCount])
 
   const refresh = useCallback(() => {
-    setLoading(true)
     setLoadError(null)
     setReloadCount((current) => current + 1)
   }, [])
@@ -127,6 +136,7 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
   async function saveEmployee(values: EmployeeFormValues) {
     setSaving(true)
     setActionError(null)
+    setNotice(null)
     try {
       if (formMode === 'create') {
         const request: EmployeeCreateRequest = {
@@ -134,7 +144,9 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
           initialPassword: values.initialPassword,
         }
         await createEmployee(request)
-        setNotice('Employee created. The employee must change the temporary password at first sign-in.')
+        setNotice(
+          'Employee created. The employee must change the temporary password at first sign-in.',
+        )
       } else if (editing) {
         await updateEmployee(editing.id, profileRequest(values))
         setNotice('Employee details updated.')
@@ -145,7 +157,9 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
       setEditing(null)
       refresh()
     } catch (error) {
-      setActionError(responseMessage(error, 'Employee could not be saved. Check the details and try again.'))
+      setActionError(
+        responseMessage(error, 'Employee could not be saved. Check the details and try again.'),
+      )
     } finally {
       setSaving(false)
     }
@@ -157,13 +171,16 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
     const active = !employee.active
     setSaving(true)
     setActionError(null)
+    setNotice(null)
     try {
       await setEmployeeActive(employee.id, active)
       setNotice(active ? 'Employee activated.' : 'Employee deactivated.')
       setPendingStatusChange(null)
       refresh()
     } catch (error) {
-      setActionError(responseMessage(error, 'Employee status could not be changed. Try again.'))
+      setActionError(
+        responseMessage(error, 'Employee status could not be changed. Try again.'),
+      )
     } finally {
       setSaving(false)
     }
@@ -175,18 +192,12 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
       search: searchDraft.trim(),
       active: activeDraft === '' ? undefined : activeDraft === 'true',
     }
-    setLoading(true)
     setLoadError(null)
-    if (page === 0 && filters.search === nextFilters.search && filters.active === nextFilters.active) {
-      refresh()
-    } else {
-      setPage(0)
-      setFilters(nextFilters)
-    }
+    setPage(0)
+    setFilters(nextFilters)
   }
 
   function changePage(nextPage: number) {
-    setLoading(true)
     setLoadError(null)
     setPage(nextPage)
   }
@@ -205,244 +216,325 @@ export default function EmployeeManagement({ onBack }: { onBack: () => void }) {
     setFormMode('update')
   }
 
-  const totalPages = Math.max(employees?.totalPages ?? 0, 1)
+  const records = employees?.content ?? []
+  const activeCount = records.filter((employee) => employee.active).length
+  const inactiveCount = records.length - activeCount
 
   return (
-    <section aria-labelledby="employee-management-heading" className="w-full">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <button
-            className="mb-4 inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm font-medium text-muted hover:bg-slate-100 hover:text-ink focus-visible:outline-primary"
-            onClick={onBack}
-            type="button"
+    <div>
+      <PageHeader
+        actions={
+          <Button
+            disabled={formMode !== null || saving}
+            icon={Plus}
+            onClick={startCreate}
+            variant="primary"
           >
-            <ArrowLeft aria-hidden="true" size={16} />
-            Back to workspace
-          </button>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Admin workspace</p>
-          <h1 id="employee-management-heading" className="mt-1 text-3xl font-semibold tracking-tight">
-            Employee management
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            Create and maintain employee accounts. Account changes are recorded in the audit history.
-          </p>
-        </div>
-        <button
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white transition hover:bg-indigo-700 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={formMode === 'create' || saving}
-          onClick={startCreate}
-          type="button"
-        >
-          <Plus aria-hidden="true" size={17} />
-          Add employee
-        </button>
-      </div>
+            Add employee
+          </Button>
+        }
+        description="Create and maintain employee accounts. Account changes are recorded in the business audit history."
+        eyebrow="People operations"
+        meta={
+          employees && (
+            <>
+              <StatusBadge
+                label={`${employees.totalElements} ${employees.totalElements === 1 ? 'employee' : 'employees'}`}
+                status="ACTIVE"
+              />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-500">
+                <ShieldCheck aria-hidden="true" className="size-3.5 text-slate-400" />
+                Admin access only
+              </span>
+            </>
+          )
+        }
+        title="Employee management"
+      />
 
       {notice && (
-        <p className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+        <p
+          className="mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] font-medium leading-5 text-emerald-800"
+          role="status"
+        >
+          <UserRoundCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           {notice}
         </p>
       )}
       {actionError && (
-        <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+        <p
+          className="mb-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium leading-5 text-red-800"
+          role="alert"
+        >
           {actionError}
         </p>
       )}
 
-      {formMode && (
-        <EmployeeForm
-          employee={editing ?? undefined}
-          mode={formMode}
-          onCancel={() => {
-            setFormMode(null)
-            setEditing(null)
-          }}
-          onSubmit={saveEmployee}
-          saving={saving}
-        />
-      )}
-
-      {pendingStatusChange && (
-        <section
-          aria-labelledby="status-confirmation-heading"
-          className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-5"
-          role="group"
-        >
-          <h2 id="status-confirmation-heading" className="font-semibold text-ink">
-            {pendingStatusChange.active ? 'Deactivate' : 'Activate'} {pendingStatusChange.employeeCode}?
-          </h2>
-          <p className="mt-2 text-sm text-muted">
-            {pendingStatusChange.active
-              ? 'The employee will no longer be able to sign in. Attendance history is retained.'
-              : 'The employee will be able to sign in again.'}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              className="min-h-10 rounded-lg border border-border bg-white px-4 text-sm font-medium hover:bg-slate-50"
-              disabled={saving}
-              onClick={() => setPendingStatusChange(null)}
-              type="button"
-            >
-              Cancel
-            </button>
-            <button
-              className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-              disabled={saving}
-              onClick={confirmStatusChange}
-              type="button"
-            >
-              {saving ? 'Saving…' : 'Confirm status change'}
-            </button>
-          </div>
+      {employees && (
+        <section aria-label="Employee summary" className="mb-5 grid gap-4 sm:grid-cols-3">
+          <DashboardStatCard
+            detail="Accounts in the directory"
+            icon={Users}
+            label="Total employees"
+            tone="brand"
+            value={employees.totalElements.toLocaleString()}
+          />
+          <DashboardStatCard
+            detail="On this page"
+            icon={UserRoundCheck}
+            label="Active accounts"
+            tone="success"
+            value={String(activeCount)}
+          />
+          <DashboardStatCard
+            detail="On this page"
+            icon={UserRoundX}
+            label="Inactive accounts"
+            tone="neutral"
+            value={String(inactiveCount)}
+          />
         </section>
       )}
 
-      <form
-        className="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-white p-4 sm:flex-row sm:items-end"
-        onSubmit={applyFilters}
-      >
-        <div className="min-w-0 flex-1">
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="employee-search">Search employees</label>
-          <div className="relative">
-            <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={17} />
-            <input
-              className="min-h-11 w-full rounded-lg border border-border bg-white pl-10 pr-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-indigo-100"
+      <Card>
+        <CardHeader
+          description="Search across names, codes, emails and departments, then narrow by account status."
+          icon={UserRound}
+          title="Employee directory"
+        />
+        <CardBody className="space-y-4">
+          <form
+            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-end"
+            onSubmit={applyFilters}
+          >
+            <SearchInput
               id="employee-search"
-              onChange={(event) => setSearchDraft(event.target.value)}
+              label="Search employees"
+              onValueChange={setSearchDraft}
               placeholder="Name, login ID, code, email, department"
               value={searchDraft}
             />
-          </div>
-        </div>
-        <div className="sm:w-44">
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="employee-status">Status</label>
-          <select
-            className="min-h-11 w-full rounded-lg border border-border bg-white px-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-indigo-100"
-            id="employee-status"
-            onChange={(event) => setActiveDraft(event.target.value)}
-            value={activeDraft}
-          >
-            <option value="">All employees</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
-          </select>
-        </div>
-        <button
-          className="min-h-11 rounded-lg border border-border bg-white px-4 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-primary"
-          type="submit"
-        >
-          Search
-        </button>
-      </form>
+            <FilterDropdown
+              label="Status"
+              onChange={setActiveDraft}
+              options={[
+                { label: 'All employees', value: '' },
+                { label: 'Active', value: 'true' },
+                { label: 'Inactive', value: 'false' },
+              ]}
+              value={activeDraft}
+            />
+            <Button className="sm:px-4" type="submit" variant="secondary">
+              Search
+            </Button>
+          </form>
 
-      <div className="overflow-hidden rounded-xl border border-border bg-white shadow-card">
-        {loading ? (
-          <p className="p-8 text-center text-sm text-muted" role="status">Loading employees…</p>
-        ) : loadError ? (
-          <div className="p-8 text-center">
-            <p className="text-sm text-rose-700" role="alert">{loadError}</p>
-            <button
-              className="mt-3 min-h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-slate-50"
-              onClick={refresh}
-              type="button"
+          {loading && !employees ? (
+            <PageLoading label="Loading employees…" />
+          ) : loadError && !employees ? (
+            <ErrorState
+              description={loadError}
+              onRetry={refresh}
+              retryLabel="Retry"
+              title="Employee directory unavailable"
+            />
+          ) : employees ? (
+            <DataTable
+              caption="Employee accounts"
+              columns={[
+                {
+                  id: 'employee',
+                  header: 'Employee',
+                  cell: (employee: EmployeeRecord) => (
+                    <AvatarWithName
+                      name={`${employee.firstName} ${employee.lastName}`}
+                      secondary={`@${employee.loginId}`}
+                    />
+                  ),
+                },
+                {
+                  id: 'code',
+                  header: 'Code',
+                  cell: (employee: EmployeeRecord) => (
+                    <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] font-semibold text-slate-600">
+                      {employee.employeeCode}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'department',
+                  header: 'Department',
+                  cell: (employee: EmployeeRecord) => (
+                    <div>
+                      <p className="text-[13px] font-medium text-slate-700">
+                        {employee.department || '—'}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {employee.designation || 'No designation'}
+                      </p>
+                    </div>
+                  ),
+                },
+                {
+                  id: 'email',
+                  header: 'Email',
+                  cell: (employee: EmployeeRecord) => (
+                    <span className="whitespace-nowrap text-[13px] text-slate-600">
+                      {employee.email}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'status',
+                  header: 'Status',
+                  cell: (employee: EmployeeRecord) => (
+                    <StatusBadge status={employee.active ? 'ACTIVE' : 'INACTIVE'} />
+                  ),
+                },
+                {
+                  id: 'actions',
+                  header: <span className="sr-only">Actions</span>,
+                  className: 'text-right',
+                  headerClassName: 'text-right',
+                  cell: (employee: EmployeeRecord) => (
+                    <div className="flex justify-end">
+                      <ActionMenu
+                        items={[
+                          {
+                            label: 'Edit details',
+                            icon: Pencil,
+                            onSelect: () => startEdit(employee),
+                          },
+                          {
+                            label: employee.active ? 'Deactivate' : 'Activate',
+                            icon: employee.active ? UserRoundX : UserRoundCheck,
+                            tone: employee.active ? 'danger' : 'default',
+                            onSelect: () => setPendingStatusChange(employee),
+                          },
+                        ]}
+                        label={`Actions for ${employee.employeeCode}`}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
+              data={records}
+              emptyAction={
+                <Button icon={Plus} onClick={startCreate} size="sm" variant="primary">
+                  Add employee
+                </Button>
+              }
+              emptyDescription={
+                employees.totalElements === 0 && !filters.search && filters.active === undefined
+                  ? 'Create the first employee account to begin building the directory.'
+                  : 'No employee matches the current search and status filters.'
+              }
+              emptyIcon={UserRound}
+              emptyTitle={employees.totalElements === 0 ? 'No employees yet' : 'No matching employees'}
+              footer={
+                <div className="border-t border-slate-100 px-4 py-3">
+                  <Pagination
+                    onPageChange={changePage}
+                    page={employees.page}
+                    pageSize={employees.size}
+                    totalElements={employees.totalElements}
+                    totalPages={employees.totalPages}
+                  />
+                </div>
+              }
+              getRowKey={(employee) => employee.id}
+              minWidthClassName="min-w-[900px]"
+            />
+          ) : (
+            <EmptyState
+              description="Try adjusting the filters or add a new employee account."
+              icon={UserRound}
+              title="No employees found"
+            />
+          )}
+
+          {loadError && employees && (
+            <p
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-800"
+              role="alert"
             >
-              Retry
-            </button>
-          </div>
-        ) : employees?.content.length ? (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-muted">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold" scope="col">Employee</th>
-                    <th className="px-5 py-3 font-semibold" scope="col">Code</th>
-                    <th className="px-5 py-3 font-semibold" scope="col">Department</th>
-                    <th className="px-5 py-3 font-semibold" scope="col">Email</th>
-                    <th className="px-5 py-3 font-semibold" scope="col">Status</th>
-                    <th className="px-5 py-3 font-semibold" scope="col"><span className="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {employees.content.map((employee) => (
-                    <tr key={employee.id} className="align-middle">
-                      <td className="px-5 py-4">
-                        <div className="font-medium text-ink">{employee.firstName} {employee.lastName}</div>
-                        <div className="mt-1 text-xs text-muted">{employee.loginId}</div>
-                      </td>
-                      <td className="px-5 py-4 font-medium">{employee.employeeCode}</td>
-                      <td className="px-5 py-4 text-muted">{employee.department || '—'}</td>
-                      <td className="px-5 py-4 text-muted">{employee.email}</td>
-                      <td className="px-5 py-4">
-                        <span className={employee.active
-                          ? 'inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700'
-                          : 'inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600'}>
-                          {employee.active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            aria-label={`Edit ${employee.employeeCode}`}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50 focus-visible:outline-primary"
-                            disabled={saving}
-                            onClick={() => startEdit(employee)}
-                            type="button"
-                          >
-                            <Pencil aria-hidden="true" size={14} />
-                            Edit
-                          </button>
-                          <button
-                            className="min-h-9 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-slate-50 focus-visible:outline-primary"
-                            disabled={saving}
-                            onClick={() => setPendingStatusChange(employee)}
-                            type="button"
-                          >
-                            {employee.active ? 'Deactivate' : 'Activate'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3 text-sm text-muted">
-              <p>{employees.totalElements} employee{employees.totalElements === 1 ? '' : 's'}</p>
-              <div className="flex items-center gap-3">
-                <span>Page {page + 1} of {totalPages}</span>
-                <button
-                  aria-label="Previous page"
-                  className="inline-flex size-9 items-center justify-center rounded-lg border border-border hover:bg-slate-50 disabled:opacity-40"
-                  disabled={page === 0 || loading}
-                  onClick={() => changePage(page - 1)}
-                  type="button"
-                >
-                  <ChevronLeft aria-hidden="true" size={17} />
-                </button>
-                <button
-                  aria-label="Next page"
-                  className="inline-flex size-9 items-center justify-center rounded-lg border border-border hover:bg-slate-50 disabled:opacity-40"
-                  disabled={page + 1 >= totalPages || loading}
-                  onClick={() => changePage(page + 1)}
-                  type="button"
-                >
-                  <ChevronRight aria-hidden="true" size={17} />
-                </button>
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="px-6 py-14 text-center">
-            <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-indigo-50 text-primary">
-              <UserRound aria-hidden="true" size={22} />
-            </div>
-            <h2 className="mt-4 font-semibold text-ink">No employees found</h2>
-            <p className="mt-1 text-sm text-muted">Try another search or add an employee account.</p>
+              {loadError}{' '}
+              <button
+                className="font-semibold underline underline-offset-2"
+                onClick={refresh}
+                type="button"
+              >
+                Retry
+              </button>
+            </p>
+          )}
+
+          <p className="text-xs leading-5 text-slate-500">
+            Deactivating an account blocks future sign-ins but keeps attendance, leave and audit
+            history intact. Temporary passwords must be changed at first sign-in.
+          </p>
+        </CardBody>
+      </Card>
+
+      <Modal
+        description={
+          formMode === 'create'
+            ? 'Create the account and set a temporary password. The employee changes it at first sign-in.'
+            : 'Profile edits do not change the account role or password.'
+        }
+        onClose={() => {
+          setFormMode(null)
+          setEditing(null)
+          setActionError(null)
+        }}
+        open={formMode !== null}
+        size="lg"
+        title={formMode === 'create' ? 'Add employee' : 'Edit employee'}
+      >
+        {formMode && (
+          <EmployeeForm
+            employee={editing ?? undefined}
+            key={`${formMode}-${editing?.id ?? 'new'}`}
+            mode={formMode}
+            onCancel={() => {
+              setFormMode(null)
+              setEditing(null)
+            }}
+            onSubmit={saveEmployee}
+            saving={saving}
+          />
+        )}
+      </Modal>
+
+      <ConfirmationDialog
+        cancelLabel="Keep current status"
+        confirmLabel={pendingStatusChange?.active ? 'Deactivate employee' : 'Activate employee'}
+        description={
+          pendingStatusChange?.active
+            ? 'The employee will no longer be able to sign in. Attendance, leave and audit history are retained.'
+            : 'The employee will be able to sign in again with their existing password.'
+        }
+        isLoading={saving}
+        onClose={() => setPendingStatusChange(null)}
+        onConfirm={() => void confirmStatusChange()}
+        open={pendingStatusChange !== null}
+        title={
+          pendingStatusChange
+            ? `${pendingStatusChange.active ? 'Deactivate' : 'Activate'} ${pendingStatusChange.employeeCode}?`
+            : 'Change employee status'
+        }
+        tone={pendingStatusChange?.active ? 'danger' : 'success'}
+      >
+        {pendingStatusChange && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <AvatarWithName
+              name={`${pendingStatusChange.firstName} ${pendingStatusChange.lastName}`}
+              secondary={`${pendingStatusChange.employeeCode} · ${pendingStatusChange.email}`}
+            />
           </div>
         )}
-      </div>
-    </section>
+      </ConfirmationDialog>
+    </div>
   )
 }
 
@@ -479,129 +571,90 @@ function EmployeeForm({
   })
 
   return (
-    <section aria-labelledby="employee-form-heading" className="mb-5 rounded-xl border border-border bg-white p-5 shadow-card">
-      <h2 id="employee-form-heading" className="text-lg font-semibold">
-        {mode === 'create' ? 'Add employee' : `Edit ${employee?.employeeCode}`}
-      </h2>
-      <p className="mt-1 text-sm text-muted">
-        {mode === 'create'
-          ? 'The employee must change this temporary password at first sign-in.'
-          : 'Role and account password are not changed by profile edits.'}
-      </p>
-      <form className="mt-5 grid gap-4 sm:grid-cols-2" onSubmit={handleSubmit(onSubmit)} noValidate>
-        <FormField error={errors.loginId?.message} id="employee-login-id" label="Login ID">
-          <input
-            {...register('loginId')}
-            aria-describedby={errors.loginId ? 'employee-login-id-error' : undefined}
-            aria-invalid={Boolean(errors.loginId)}
-            autoComplete="username"
-            id="employee-login-id"
-          />
-        </FormField>
-        <FormField error={errors.employeeCode?.message} id="employee-code" label="Employee code">
-          <input
-            {...register('employeeCode')}
-            aria-describedby={errors.employeeCode ? 'employee-code-error' : undefined}
-            aria-invalid={Boolean(errors.employeeCode)}
-            id="employee-code"
-          />
-        </FormField>
-        <FormField error={errors.email?.message} id="employee-email" label="Email">
-          <input
-            {...register('email')}
-            aria-describedby={errors.email ? 'employee-email-error' : undefined}
-            aria-invalid={Boolean(errors.email)}
-            autoComplete="email"
-            id="employee-email"
-            type="email"
-          />
-        </FormField>
-        <FormField error={errors.firstName?.message} id="employee-first-name" label="First name">
-          <input
-            {...register('firstName')}
-            aria-describedby={errors.firstName ? 'employee-first-name-error' : undefined}
-            aria-invalid={Boolean(errors.firstName)}
-            autoComplete="given-name"
-            id="employee-first-name"
-          />
-        </FormField>
-        <FormField error={errors.lastName?.message} id="employee-last-name" label="Last name">
-          <input
-            {...register('lastName')}
-            aria-describedby={errors.lastName ? 'employee-last-name-error' : undefined}
-            aria-invalid={Boolean(errors.lastName)}
-            autoComplete="family-name"
-            id="employee-last-name"
-          />
-        </FormField>
-        <FormField error={errors.department?.message} id="employee-department" label="Department">
-          <input
-            {...register('department')}
-            aria-describedby={errors.department ? 'employee-department-error' : undefined}
-            aria-invalid={Boolean(errors.department)}
-            id="employee-department"
-          />
-        </FormField>
-        <FormField error={errors.designation?.message} id="employee-designation" label="Designation">
-          <input
-            {...register('designation')}
-            aria-describedby={errors.designation ? 'employee-designation-error' : undefined}
-            aria-invalid={Boolean(errors.designation)}
-            id="employee-designation"
-          />
-        </FormField>
+    <form className="space-y-5" noValidate onSubmit={handleSubmit(onSubmit)}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextInput
+          {...register('loginId')}
+          autoComplete="username"
+          containerClassName="sm:col-span-1"
+          data-autofocus
+          error={errors.loginId?.message}
+          id="employee-login-id"
+          label="Login ID"
+          required
+        />
+        <TextInput
+          {...register('employeeCode')}
+          error={errors.employeeCode?.message}
+          id="employee-code"
+          label="Employee code"
+          required
+        />
+        <TextInput
+          {...register('email')}
+          autoComplete="email"
+          containerClassName="sm:col-span-2"
+          error={errors.email?.message}
+          id="employee-email"
+          label="Email"
+          required
+          type="email"
+        />
+        <TextInput
+          {...register('firstName')}
+          autoComplete="given-name"
+          error={errors.firstName?.message}
+          id="employee-first-name"
+          label="First name"
+          required
+        />
+        <TextInput
+          {...register('lastName')}
+          autoComplete="family-name"
+          error={errors.lastName?.message}
+          id="employee-last-name"
+          label="Last name"
+          required
+        />
+        <TextInput
+          {...register('department')}
+          error={errors.department?.message}
+          id="employee-department"
+          label="Department"
+        />
+        <TextInput
+          {...register('designation')}
+          error={errors.designation?.message}
+          id="employee-designation"
+          label="Designation"
+        />
         {mode === 'create' && (
-          <FormField error={errors.initialPassword?.message} id="employee-initial-password" label="Initial temporary password">
-            <input
-              {...register('initialPassword')}
-              aria-describedby={errors.initialPassword ? 'employee-initial-password-error' : undefined}
-              aria-invalid={Boolean(errors.initialPassword)}
-              autoComplete="new-password"
-              id="employee-initial-password"
-              type="password"
-            />
-          </FormField>
+          <PasswordInput
+            {...register('initialPassword')}
+            autoComplete="new-password"
+            containerClassName="sm:col-span-2"
+            error={errors.initialPassword?.message}
+            hint={`At least ${MIN_PASSWORD_LENGTH} characters. The employee must change it at first sign-in.`}
+            id="employee-initial-password"
+            label="Initial temporary password"
+            required
+          />
         )}
-        <div className="flex flex-wrap gap-3 sm:col-span-2">
-          <button
-            className="min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-            disabled={saving}
-            type="submit"
-          >
-            {saving ? 'Saving…' : mode === 'create' ? 'Create employee' : 'Save changes'}
-          </button>
-          <button
-            className="min-h-11 rounded-lg border border-border bg-white px-4 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60"
-            disabled={saving}
-            onClick={onCancel}
-            type="button"
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
-    </section>
-  )
-}
-
-function FormField({
-  children,
-  error,
-  id,
-  label,
-}: {
-  children: ReactNode
-  error?: string
-  id: string
-  label: string
-}) {
-  return (
-    <div>
-      <label className="mb-1.5 block text-sm font-medium" htmlFor={id}>{label}</label>
-      <div className="[&_input]:min-h-11 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-border [&_input]:bg-white [&_input]:px-3 [&_input]:text-sm [&_input]:outline-none [&_input]:focus:border-primary [&_input]:focus:ring-4 [&_input]:focus:ring-indigo-100">
-        {children}
       </div>
-      {error && <p className="mt-1 text-xs text-rose-700" id={`${id}-error`}>{error}</p>}
-    </div>
+
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-5">
+        <Button disabled={saving} onClick={onCancel} variant="secondary">
+          Cancel
+        </Button>
+        <Button
+          icon={mode === 'create' ? Plus : Pencil}
+          isLoading={saving}
+          type="submit"
+          variant="primary"
+        >
+          {mode === 'create' ? 'Create employee' : 'Save changes'}
+        </Button>
+      </div>
+    </form>
   )
 }

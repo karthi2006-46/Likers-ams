@@ -310,7 +310,7 @@ public class ScheduleManagementService {
         schedule.setRequiredMinutes(request.requiredMinutes());
         schedule.setAllowedStartTime(request.allowedStartTime());
         schedule.setAllowedEndTime(request.allowedEndTime());
-        schedule.setGracePeriodMinutes(request.gracePeriodMinutes());
+            schedule.setGracePeriodMinutes(request.gracePeriodMinutes() != null ? request.gracePeriodMinutes() : 10);
         schedule.setWorkingDays(request.workingDays());
     }
 
