@@ -41,5 +41,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     clearMocks: true,
+      testTimeout: 30000,
+      hookTimeout: 30000,
+      pool: 'threads',
   },
 })

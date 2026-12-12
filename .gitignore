@@ -20,3 +20,4 @@ frontend/.env.*
 *.iml
 .DS_Store
 Thumbs.db
+test-output.txt
