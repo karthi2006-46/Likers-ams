@@ -7,6 +7,7 @@ import com.likers.ams.schedule.api.ScheduleResponse;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import java.time.*;
 import java.time.temporal.ChronoUnit;
@@ -14,6 +15,10 @@ import java.util.List;
 import java.util.Optional;
 
 @Component
+@ConditionalOnProperty(
+        name = "ams.attendance.auto-close.enabled",
+        havingValue = "true",
+        matchIfMissing = false)
 public class AttendanceAutoCloseJob {
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceBreakRepository attendanceBreakRepository;
@@ -148,4 +153,5 @@ public class AttendanceAutoCloseJob {
             );
         }
     }
+    
 }

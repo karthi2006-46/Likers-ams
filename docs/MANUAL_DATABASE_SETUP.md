@@ -8,7 +8,7 @@ Database changes remain an operator-controlled MySQL Workbench procedure. The ap
 
 - MySQL 8.0.16 or later is the target of the current draft scripts because they rely on enforced `CHECK` constraints.
 - Configure `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the local environment, not source control.
-- Set `AMS_COMPANY_TIME_ZONE=Asia/Kolkata` verified; attendance date operations work correctly.
+- Set `AMS_COMPANY_TIME_ZONE` only after the company timezone is approved.
 - Hibernate remains `spring.jpa.hibernate.ddl-auto=validate`; `spring.sql.init.mode=never`.
 
 ## Draft script inventory and order

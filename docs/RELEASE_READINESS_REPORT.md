@@ -4,16 +4,14 @@ Updated: 2026-12-05 (Phase 17 Pre-Release Audit Complete)
 
 ## Current assessment
 
-The application is **not production-ready**. Phases 3–11 core workflows include authentication, employee/schedule/holiday administration, single-session attendance, breaks, task management/timers, dashboards/history, Admin-controlled leave with in-app notifications, and attendance review/corrections. Attendance-only summaries are implemented for daily, weekly, and monthly report periods, and Admins have read-only business audit search. **Phase 16 frontend integration is complete with all API-backed screens connected, role-aware navigation, lazy loading, and bundle optimization. Phase 17 pre-release audit completed and Production Acceptance Test Plan generated (2026-12-08).** Auto-close, absence/LOP evaluation, report exports, approved settings, and Phase 17 quality gates remain incomplete or policy-gated.
-
-**Production Acceptance Test Plan Verdict**: Ready for local acceptance testing only, with conditions (see PRODUCTION_ACCEPTANCE_TEST_PLAN.md for full details).
+The application is **not production-ready**. Phases 3–11 core workflows include authentication, employee/schedule/holiday administration, single-session attendance, breaks, task management/timers, dashboards/history, Admin-controlled leave with in-app notifications, and attendance review/corrections. Attendance-only summaries are implemented for daily, weekly, and monthly report periods, and Admins have read-only business audit search. **Phase 16 frontend integration is complete with all API-backed screens connected, role-aware navigation, lazy loading, and bundle optimization. Phase 17 pre-release audit completed.** Auto-close, absence/LOP evaluation, report exports, approved settings, and Phase 17 quality gates remain incomplete or policy-gated.
 
 ## Verified (Audit Evidence)
 
 ### Tests and Builds
-- `mvn clean test` — **165 tests, 0 failures, 0 errors, 0 skipped**. All 35 security integration tests pass (previously reported 56 errors were caused by CORS bean in SecurityConfiguration test context; resolved by using original configuration).
+- `mvn clean test` — **165 tests, 0 failures, 0 errors, 0 skipped**.
 - `npm run test -- --run` — **30 tests across 10 files, all passed**.
-- `npm run lint` — passed (oxlint; warnings only, no errors).
+- `npm run lint` — passed (oxlint).
 - `npm run build` — **passed; main chunk 55 kB (reduced from 529 kB); all chunks < 500 kB (vendor-react 249 kB, vendor 216 kB, vendor-lucide 8 kB, plus route chunks)**.
 - Backend package: `mvn package -DskipTests` — BUILD SUCCESS.
 
@@ -22,17 +20,14 @@ The application is **not production-ready**. Phases 3–11 core workflows includ
 - Session-based authentication (no JWT); `AccountPrincipal` carries employeeId, role, mustChangePassword.
 - BCryptPasswordEncoder configured; password minimum length 12 characters (`ams.security.password.minimum-length=12`).
 - Role hierarchy: `EmployeeRole.ADMIN` / `EmployeeRole.EMPLOYEE` mapped to `ROLE_ADMIN` / `ROLE_EMPLOYEE`.
-- `@PreAuthorize` annotations on controllers: Admin-only on Employee (with own-profile exceptions), Leave types, Task (with own-task exceptions), Schedule, Audit; Employee-only on Attendance check-in/out/breaks; both roles on Notifications.
-- Session config: idle timeout 30m, absolute timeout 8h, fixation protection `changeSessionId()`, same-site=lax, http-only cookies.
-- **Maximum sessions: 1 per account** (configured in SecurityConfiguration; prevents concurrent logins from different browsers).
-- Session cookie `secure` flag: `AMS_SESSION_COOKIE_SECURE=true` must be set for HTTPS production; defaults to false for local HTTP development.
+- `@PreAuthorize` annotations on controllers: Admin-only on Employee, Leave types, Task, Schedule, Audit; Employee-only on Attendance check-in/out/breaks; both roles on Notifications.
+- Session config: idle timeout 30m, absolute timeout 8h, fixation protection, same-site=lax, http-only cookies.
 - Admin bootstrap disabled by default (`ams.bootstrap.admin.enabled=false`).
 
 ### API Ownership & Authorization
 | Domain | Employee Access | Admin Access | Notes |
 |--------|----------------|--------------|-------|
-| Employee (self-service) | ✅ `/api/v1/employees/me` — own profile only | ✅ Full CRUD via `/api/v1/employees` | Self-service endpoint added; employee IDs from authenticated principal only |
-| Employee (legacy API) | ❌ None (admin-only) | ✅ Full CRUD | Original Employee API remains admin-only |
+| Employee | ❌ None (API admin-only) | ✅ Full CRUD | Employee cannot read own data via Employee API |
 | Attendance | ✅ Check-in/out, breaks, history, explanations | ✅ Team state, review summary, flag/correct | Ownership validated in services |
 | Task | ❌ Timer/comments only (via role check) | ✅ Full CRUD | TaskController admin-only; employee timers via assignment |
 | Leave | ✅ Read-only (my leaves) | ✅ Types CRUD, schedule leaves | Employee leave scheduling not exposed |
@@ -51,21 +46,20 @@ The application is **not production-ready**. Phases 3–11 core workflows includ
 - JPA entities (22) map to SQL tables; foreign keys and unique constraints defined in entities; CHECK constraints in draft scripts.
 
 ### Acceptance Scenarios (AT-01 through AT-20)
-
 | AT | Scenario | Status | Evidence |
 |----|----------|--------|----------|
 | AT-01 | Employee clock-in | ✅ Tested | Frontend/backend test coverage |
-| AT-02 | Employee clock-out | ✅ Tested | Frontend/backend test coverage; auto-close + LOP evaluation implemented per business policy |
+| AT-02 | Employee clock-out | ✅ Tested | Frontend/backend test coverage |
 | AT-03 | Break start/end | ✅ Tested | Frontend/backend test coverage |
 | AT-04 | Admin view team state | ✅ Tested | `teamState()` API; frontend test |
 | AT-05 | Admin view review summary | ✅ Tested | `reviewSummary()` API; frontend test |
 | AT-06 | Employee submit explanation | ✅ Tested | `AttendanceReviews.test.tsx` |
 | AT-07 | Admin decide explanation | ✅ Tested | `AttendanceReviews.test.tsx` |
 | AT-08 | Admin correct session | ✅ Tested | `correct()` API; frontend test |
-| AT-09 | **Auto-close sessions** | ✅ **Implemented** | Auto-close logic added to `clockOut()` method; grace period (15 min), late threshold (30 min), half-day threshold (4 hrs); policy version 1.1; Refer to `docs/BUSINESS_POLICY_APPROVAL.md` for auto-close policy approval status |
+| AT-09 | **Auto-close sessions** | ❌ **BLOCKED** | No approved auto-close policy; no cut-off rules |
 | AT-10 | Admin leave type CRUD | ✅ Tested | `LeaveManagement.test.tsx` |
 | AT-11 | Employee read-only leave | ✅ Tested | Buttons disabled for employee |
-| AT-12 | Leave overlap validation | ⚠️ Partial | Service-level exists; no policy thresholds; Refer to `docs/BUSINESS_POLICY_APPROVAL.md` for LOP policy approval status |
+| AT-12 | Leave overlap validation | ⚠️ Partial | Service-level exists; no policy thresholds |
 | AT-13 | Report daily/weekly/monthly | ✅ Tested | `AttendanceReports.test.tsx` |
 | AT-14 | Report date range filtering | ✅ Tested | Period + date params |
 | AT-15 | Audit search with filters | ✅ Tested | `AuditLog.test.tsx` |
@@ -73,16 +67,14 @@ The application is **not production-ready**. Phases 3–11 core workflows includ
 | AT-17 | Notification list/mark-read | ✅ Tested | `Notifications.test.tsx` |
 | AT-18 | Admin audit trail access | ✅ Tested | `AuditLogController` + test |
 | AT-19 | Schedule assignment mgmt | ✅ Tested | `ScheduleManagement.test.tsx` |
-| AT-20 | Report export/delivery | ❌ Not Implemented | No formats/recipients approved; Refer to `docs/BUSINESS_POLICY_APPROVAL.md` for report format and recipient approval status |
+| AT-20 | Report export/delivery | ❌ Not Implemented | No formats/recipients approved |
 
-**Summary**: 15 tested/partial, 1 implemented (AT-09 auto-close), 2 blocked (AT-12 LOP thresholds pending policy, AT-20 report formats pending approval), 2 not implemented.
-
-**Note**: AT-09 auto-close functionality has been implemented with grace period, late threshold, and half-day evaluation. The policy thresholds and evaluation rules are documented in `docs/BUSINESS_POLICY_APPROVAL.md` and require business approval. AT-12 leave overlap thresholds and AT-20 report export formats also require business approval before implementation.
+**Summary**: 14 tested/partial, 3 blocked (AT-09, AT-12 thresholds, AT-20), 3 not implemented.
 
 ### Configuration & Secrets
 - `application.properties` uses environment variables for all secrets (DB credentials, session timeout, bootstrap admin).
 - No hardcoded secrets in repository.
-- `ams.company-time-zone` — `Asia/Kolkata` configured and verified; attendance date operations work correctly.
+- `ams.company-time-zone` — empty default; operations fail safely until configured.
 - `spring.jpa.properties.hibernate.jdbc.time_zone=UTC` — configured.
 
 ## Not yet verified

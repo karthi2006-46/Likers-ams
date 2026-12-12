@@ -21,3 +21,13 @@ frontend/.env.*
 .DS_Store
 Thumbs.db
 test-output.txt
+node_modules/
+*-output*.txt
+test_output.txt
+test-results.txt
+test-errors.txt
+test-f.txt
+build-out.txt
+tmp*.txt
+*.log
+docs-internal/
