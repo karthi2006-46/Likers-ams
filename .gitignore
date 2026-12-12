@@ -31,3 +31,8 @@ build-out.txt
 tmp*.txt
 *.log
 docs-internal/
+# Documents and logs live on the docs/audit branch
+/*.md
+!/README.md
+docs/*.md
+output.txt
