@@ -42,7 +42,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = EmployeeControllerContractTest.TestApplication.class)
+@SpringBootTest(
+        classes = EmployeeControllerContractTest.TestApplication.class,
+        properties = {
+                "ams.security.session.absolute-timeout=8h",
+                "ams.security.login.max-failed-attempts=5",
+                "ams.security.login.lockout-duration=15m",
+                "ams.security.password.minimum-length=12",
+                "ams.security.sessionCookie.secure=false"
+        }
+)
 @AutoConfigureMockMvc
 class EmployeeControllerContractTest {
     @Autowired

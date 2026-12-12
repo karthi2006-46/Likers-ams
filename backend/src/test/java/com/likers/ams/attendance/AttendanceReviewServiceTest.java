@@ -27,8 +27,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +79,19 @@ class AttendanceReviewServiceTest {
                 attendanceManagementService,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
+        
+        // Mock reevaluateAttendance to return a valid evaluation
+        var evaluation = new AttendanceManagementService.AttendanceEvaluation(
+                AttendanceDayStatus.PRESENT,
+                false,
+                false,
+                null,
+                "1.1",
+                30600L,
+                0L
+        );
+            lenient().when(attendanceManagementService.reevaluateAttendance(any(AttendanceSession.class), anyList(), any(LocalDateTime.class)))
+                .thenReturn(evaluation);
     }
 
     @Test

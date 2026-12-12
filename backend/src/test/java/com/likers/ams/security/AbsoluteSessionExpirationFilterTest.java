@@ -35,7 +35,8 @@ class AbsoluteSessionExpirationFilterTest {
             new AmsSecurityProperties(
                     new AmsSecurityProperties.Session(Duration.ofMinutes(30)),
                     new AmsSecurityProperties.Login(5, Duration.ofMinutes(15)),
-                    new AmsSecurityProperties.Password(12)
+                        new AmsSecurityProperties.Password(12),
+                        new AmsSecurityProperties.SessionCookie(false)
             ),
             authEventService,
             Clock.fixed(NOW, ZoneOffset.UTC)

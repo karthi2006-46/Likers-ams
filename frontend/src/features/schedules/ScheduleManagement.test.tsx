@@ -57,7 +57,7 @@ const schedulePage = {
     requiredMinutes: null,
     allowedStartTime: null,
     allowedEndTime: null,
-    gracePeriodMinutes: null,
+    gracePeriodMinutes: 10,
     workingDays: [1, 2, 3, 4, 5],
     active: true,
     createdAtUtc: '2026-12-05T10:00:00',
@@ -179,7 +179,7 @@ describe('schedule and holiday management', () => {
       requiredMinutes: null,
       allowedStartTime: null,
       allowedEndTime: null,
-      gracePeriodMinutes: null,
+          gracePeriodMinutes: 10,
       workingDays: [1, 2, 3, 4, 5, 6],
     }))
   })

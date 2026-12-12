@@ -155,6 +155,7 @@ CREATE TABLE attendance_session (
     auto_closed_at_utc DATETIME(6) NULL,
     auto_close_policy_version VARCHAR(80) NULL,
     needs_review BOOLEAN NOT NULL DEFAULT FALSE,
+        attendance_day_status VARCHAR(20) NULL,
     review_reason VARCHAR(500) NULL,
     created_at_utc DATETIME(6) NOT NULL,
     updated_at_utc DATETIME(6) NOT NULL,

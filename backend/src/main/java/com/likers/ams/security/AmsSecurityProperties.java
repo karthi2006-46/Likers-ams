@@ -13,7 +13,8 @@ import java.time.Duration;
 public record AmsSecurityProperties(
         @Valid @NotNull Session session,
         @Valid @NotNull Login login,
-        @Valid @NotNull Password password
+        @Valid @NotNull Password password,
+        @Valid @NotNull SessionCookie sessionCookie
 ) {
     public record Session(
             @NotNull Duration absoluteTimeout
@@ -29,5 +30,13 @@ public record AmsSecurityProperties(
     public record Password(
             @Positive int minimumLength
     ) {
+    }
+
+    public record SessionCookie(
+            Boolean secure
+    ) {
+        public SessionCookie {
+                secure = secure != null ? secure : Boolean.FALSE;
+        }
     }
 }

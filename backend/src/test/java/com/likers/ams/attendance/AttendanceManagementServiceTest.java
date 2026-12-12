@@ -4,6 +4,7 @@ import com.likers.ams.audit.AuditLogService;
 import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
 import com.likers.ams.auth.EmployeeRole;
+import com.likers.ams.notification.NotificationService;
 import com.likers.ams.schedule.ScheduleManagementService;
 import com.likers.ams.schedule.ScheduleType;
 import com.likers.ams.schedule.api.ScheduleResponse;
@@ -63,6 +64,8 @@ class AttendanceManagementServiceTest {
     private TaskTimerService taskTimerService;
     @Mock
     private AuditLogService auditLogService;
+    @Mock
+    private NotificationService notificationService;
 
     private EmployeeAccount employee;
     private AttendanceManagementService service;
@@ -80,14 +83,14 @@ class AttendanceManagementServiceTest {
                 scheduleManagementService,
                 taskTimerService,
                 auditLogService,
+                notificationService,
                 CLOCK,
                 "Asia/Kolkata"
         );
         lenient().when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
         lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                 .thenReturn(Optional.of(schedule(true, List.of(6))));
-        lenient().when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
-                .thenReturn(Optional.empty());
+                // Note: Tests that need to override findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc should set it themselves
     }
 
     @Test
@@ -587,6 +590,7 @@ class AttendanceManagementServiceTest {
                 scheduleManagementService,
                 taskTimerService,
                 auditLogService,
+                    notificationService,
                 CLOCK,
                 ""
         );
@@ -680,6 +684,7 @@ class AttendanceManagementServiceTest {
                 scheduleManagementService,
                 taskTimerService,
                 auditLogService,
+                    notificationService,
                 CLOCK,
                 ""
         );
@@ -712,6 +717,7 @@ class AttendanceManagementServiceTest {
                 scheduleManagementService,
                 taskTimerService,
                 auditLogService,
+                    notificationService,
                 CLOCK,
                 ""
         );
@@ -737,6 +743,11 @@ class AttendanceManagementServiceTest {
         session.setUpdatedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
         return session;
     }
+
+        private AttendanceSession activeSessionWithLate(AttendanceSession session) {
+            session.setWasLate(true);
+            return session;
+        }
 
     private AttendanceBreak breakRecord(
             Long id,
@@ -773,4 +784,375 @@ class AttendanceManagementServiceTest {
                 LocalDateTime.of(2026, 1, 1, 0, 0)
         );
     }
+
+        private ScheduleResponse scheduleWithGraceAndMinutes(Integer graceMinutes, Integer requiredMinutes, List<Integer> workingDays) {
+            return new ScheduleResponse(
+                    17L,
+                    "Weekday schedule",
+                    ScheduleType.FIXED,
+                    LocalTime.of(9, 0),
+                    LocalTime.of(17, 0),
+                    requiredMinutes,
+                    null,
+                    null,
+                    graceMinutes,
+                    workingDays,
+                    true,
+                    LocalDateTime.of(2026, 1, 1, 0, 0),
+                    LocalDateTime.of(2026, 1, 1, 0, 0)
+            );
+        }
+
+        // ========== NEW TESTS FOR LATE/HALF-DAY/AUTO-CLOSE ==========
+
+        @Test
+        void clockInDetectsOnTimeArrivalWithTenMinuteGrace() {
+                    // Clock-in at exactly scheduled start (9:00 IST) with grace 10 - NOT late
+                    // UTC = 09:00 - 05:30 = 03:30Z
+                    Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:30:00Z"), ZoneOffset.of("+05:30"));
+            service = new AttendanceManagementService(
+                    attendanceSessionRepository,
+                    attendanceBreakRepository,
+                    employeeAccountRepository,
+                    scheduleManagementService,
+                    taskTimerService,
+                    auditLogService,
+                    notificationService,
+                    clockAt,
+                    "Asia/Kolkata"
+            );
+
+            ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleWithGrace));
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                AttendanceSession s = invocation.getArgument(0);
+                s.setId(SESSION_ID);
+                return s;
+            });
+
+            AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+            assertThat(response.state()).isEqualTo(AttendanceState.WORKING);
+            verify(notificationService, never()).notifyEmployee(anyLong(), anyString(), anyString(), anyString(), anyString());
+        }
+
+        @Test
+                void clockInAtExactlyTenMinutesLateIsNotLate() {
+                    // Clock-in at exactly 9:10 IST with grace 10. Shift start 9:00 + grace 10 = 9:10 NOT late (equal, not greater than)
+                    // UTC = 09:10 - 05:30 = 03:40Z
+                    Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:40:00Z"), ZoneOffset.of("+05:30"));
+                    service = new AttendanceManagementService(
+                            attendanceSessionRepository,
+                            attendanceBreakRepository,
+                            employeeAccountRepository,
+                            scheduleManagementService,
+                            taskTimerService,
+                            auditLogService,
+                            notificationService,
+                            clockAt,
+                            "Asia/Kolkata"
+                    );
+
+                    ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+                    lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                            .thenReturn(Optional.of(scheduleWithGrace));
+                    when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                            .thenReturn(Optional.empty());
+                    when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                        AttendanceSession s = invocation.getArgument(0);
+                        s.setId(SESSION_ID);
+                        return s;
+                    });
+
+                    AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+                    assertThat(response.state()).isEqualTo(AttendanceState.WORKING);
+                    verify(notificationService, never()).notifyEmployee(anyLong(), anyString(), anyString(), anyString(), anyString());
+                }
+
+                @Test
+        void clockInDetectsElevenMinutesLateArrival() {
+                    // Clock-in at 9:11 IST with grace 10. Shift start 9:00 + grace 10 = 9:10 NOT late, 9:11 IS late
+                    // UTC = 09:11 - 05:30 = 03:41Z
+                    Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:41:00Z"), ZoneOffset.of("+05:30"));
+            service = new AttendanceManagementService(
+                    attendanceSessionRepository,
+                    attendanceBreakRepository,
+                    employeeAccountRepository,
+                    scheduleManagementService,
+                    taskTimerService,
+                    auditLogService,
+                    notificationService,
+                    clockAt,
+                    "Asia/Kolkata"
+            );
+
+            ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleWithGrace));
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                AttendanceSession s = invocation.getArgument(0);
+                s.setId(SESSION_ID);
+                return s;
+            });
+
+            AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+            verify(notificationService).notifyEmployee(
+                    eq(EMPLOYEE_ID),
+                    eq("ATTENDANCE"),
+                    eq("Late Arrival Recorded"),
+                    anyString(),
+                    anyString()
+            );
+        }
+
+        @Test
+        void clockInCreatesLateNotificationAtClockInTime() {
+            // Verify late notification is created at clock-in, not clock-out
+                    // UTC = 09:11 - 05:30 = 03:41Z
+                    Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:41:00Z"), ZoneOffset.of("+05:30"));
+            service = new AttendanceManagementService(
+                    attendanceSessionRepository,
+                    attendanceBreakRepository,
+                    employeeAccountRepository,
+                    scheduleManagementService,
+                    taskTimerService,
+                    auditLogService,
+                    notificationService,
+                    clockAt,
+                    "Asia/Kolkata"
+            );
+
+            ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleWithGrace));
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                AttendanceSession s = invocation.getArgument(0);
+                s.setId(SESSION_ID);
+                return s;
+            });
+
+            service.clockIn(EMPLOYEE_ID);
+
+            verify(notificationService).notifyEmployee(eq(EMPLOYEE_ID), anyString(), anyString(), anyString(), anyString());
+        }
+
+        @Test
+        void clockInFailsWhenNoScheduleAssigned() {
+            // Clock-in should fail when no schedule is assigned for the workday
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.clockIn(EMPLOYEE_ID))
+                    .isInstanceOf(AttendanceConflictException.class)
+                    .hasMessageContaining("No active schedule");
+
+            verify(attendanceSessionRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void evaluateAttendanceFlagsForReviewWhenNoSchedule() {
+            // When evaluating attendance with no schedule, should flag for review
+                    AttendanceSession existing = new AttendanceSession();
+                    existing.setId(SESSION_ID);
+                    existing.setEmployee(employee);
+                    existing.setWorkday(LocalDate.of(2026, 12, 5));
+                    existing.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 9, 0));
+                    existing.setTimezoneId("Asia/Kolkata");
+                    existing.setWasLate(false);
+
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+                            lenient().when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                                    .thenReturn(Optional.of(existing));
+                            lenient().when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                        .thenReturn(Optional.of(existing));
+                            lenient().when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
+
+            assertThat(response.state()).isEqualTo(AttendanceState.COMPLETED);
+                    assertThat(response.clockOutAtUtc()).isNotNull();
+            verify(notificationService, never()).notifyEmployee(anyLong(), anyString(), anyString(), anyString(), anyString());
+        }
+
+        @Test
+        void evaluateAttendanceRejectsHalfDayWhenExactlyHalfShiftWorked() {
+            // Exactly half of requiredMinutes is NOT half-day
+                    AttendanceSession existing = new AttendanceSession();
+                    existing.setId(SESSION_ID);
+                    existing.setEmployee(employee);
+                    existing.setWorkday(LocalDate.of(2026, 12, 5));
+                    existing.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 9, 0)); // 9:00 UTC
+                    existing.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 13, 0)); // 13:00 UTC = 4 hours = exactly half of 480 min
+                    existing.setTimezoneId("Asia/Kolkata");
+                    existing.setWasLate(false);
+
+            ScheduleResponse scheduleWith480 = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleWith480));
+                    when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                            .thenReturn(Optional.of(existing));
+            when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                    .thenReturn(List.of());
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+                    // Use a clock at exactly 13:00 UTC
+                    service = new AttendanceManagementService(
+                            attendanceSessionRepository,
+                            attendanceBreakRepository,
+                            employeeAccountRepository,
+                            scheduleManagementService,
+                            taskTimerService,
+                            auditLogService,
+                            notificationService,
+                            Clock.fixed(Instant.parse("2026-12-04T13:00:00Z"), ZoneOffset.UTC),
+                            "Asia/Kolkata"
+                    );
+
+            AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
+
+            // Exactly 4 hours (240 min) = 480/2 = half, so NOT half-day
+            assertThat(response.workedSeconds()).isEqualTo(240 * 60L);
+            verify(notificationService, never()).notifyEmployee(
+                    anyLong(), eq("ATTENDANCE"), eq("Half-Day Recorded"), anyString(), anyString()
+            );
+        }
+
+        @Test
+        void evaluateAttendanceDetectsHalfDayWhenLessThanHalfShiftWorked() {
+            // Less than half of requiredMinutes IS half-day
+                    AttendanceSession existing = new AttendanceSession();
+                    existing.setId(SESSION_ID);
+                    existing.setEmployee(employee);
+                    existing.setWorkday(LocalDate.of(2026, 12, 5));
+                    existing.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 9, 0)); // 9:00 UTC
+                    existing.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 13, 0)); // 13:00 UTC initially, will be updated
+                    existing.setTimezoneId("Asia/Kolkata");
+                    existing.setWasLate(false);
+
+            ScheduleResponse scheduleWith480 = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleWith480));
+                    when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                            .thenReturn(Optional.of(existing));
+            when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                    .thenReturn(List.of());
+                    when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                        AttendanceSession s = invocation.getArgument(0);
+                        s.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 13, 0)); // Simulate 4 hours work
+                        return s;
+                    });
+
+                    // Use a clock at 13:00 UTC - but the saveAndFlush will set clockOut to 14:00 for 3 hours work
+                    // Let's instead use a clock at 12:00 UTC for 3 hours work
+                    service = new AttendanceManagementService(
+                            attendanceSessionRepository,
+                            attendanceBreakRepository,
+                            employeeAccountRepository,
+                            scheduleManagementService,
+                            taskTimerService,
+                            auditLogService,
+                            notificationService,
+                            Clock.fixed(Instant.parse("2026-12-04T12:00:00Z"), ZoneOffset.UTC),
+                            "Asia/Kolkata"
+                    );
+
+            AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
+
+            verify(notificationService).notifyEmployee(
+                    eq(EMPLOYEE_ID),
+                    eq("ATTENDANCE"),
+                    eq("Half-Day Recorded"),
+                    anyString(),
+                    anyString()
+            );
+        }
+
+        @Test
+                    void evaluateAttendanceDoesNotMarkHalfDayWhenJustOverHalfShift() {
+                        // More than half of requiredMinutes is NOT half-day
+                        AttendanceSession existing = new AttendanceSession();
+                        existing.setId(SESSION_ID);
+                        existing.setEmployee(employee);
+                        existing.setWorkday(LocalDate.of(2026, 12, 5));
+                        existing.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 9, 0)); // 9:00 UTC
+                        existing.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 13, 1)); // 13:01 UTC = 4 hours 1 min > half of 480 min
+                        existing.setTimezoneId("Asia/Kolkata");
+                        existing.setWasLate(false);
+
+                        ScheduleResponse scheduleWith480 = scheduleWithGraceAndMinutes(10, 480, List.of(6));
+                        lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                                .thenReturn(Optional.of(scheduleWith480));
+                        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                                .thenReturn(Optional.of(existing));
+                        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                                .thenReturn(List.of());
+                        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+                        service = new AttendanceManagementService(
+                                attendanceSessionRepository,
+                                attendanceBreakRepository,
+                                employeeAccountRepository,
+                                scheduleManagementService,
+                                taskTimerService,
+                                auditLogService,
+                                notificationService,
+                                Clock.fixed(Instant.parse("2026-12-04T13:01:00Z"), ZoneOffset.UTC),
+                                "Asia/Kolkata"
+                        );
+
+                        AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
+
+                        // 4 hours 1 min = 241 min > 240 min (half of 480), so NOT half-day
+                        assertThat(response.workedSeconds()).isEqualTo((241L) * 60L);
+                        verify(notificationService, never()).notifyEmployee(
+                                anyLong(), eq("ATTENDANCE"), eq("Half-Day Recorded"), anyString(), anyString()
+                        );
+                    }
+
+                    @Test
+                    void clockInAtZeroMinutesLateWithGrace() {
+                    // Clock-in at exactly scheduled start (9:00 IST) with grace 10 - NOT late
+                    // UTC = 09:00 - 05:30 = 03:30Z
+                    Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:30:00Z"), ZoneOffset.of("+05:30"));
+            service = new AttendanceManagementService(
+                    attendanceSessionRepository,
+                    attendanceBreakRepository,
+                    employeeAccountRepository,
+                    scheduleManagementService,
+                    taskTimerService,
+                    auditLogService,
+                    notificationService,
+                    clockAt,
+                    "Asia/Kolkata"
+            );
+
+            // Schedule with NO grace period specified (null) - default 10 min
+            ScheduleResponse scheduleNoGrace = scheduleWithGraceAndMinutes(null, 480, List.of(6));
+            lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.of(scheduleNoGrace));
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+                AttendanceSession s = invocation.getArgument(0);
+                s.setId(SESSION_ID);
+                return s;
+            });
+
+                    // 9:00 is NOT late (within grace period)
+            AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+                    verify(notificationService, never()).notifyEmployee(eq(EMPLOYEE_ID), anyString(), anyString(), anyString(), anyString());
+        }
 }

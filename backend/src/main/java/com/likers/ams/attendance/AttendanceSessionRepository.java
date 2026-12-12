@@ -47,5 +47,8 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     List<AttendanceSession> findByEmployee_IdInAndClockOutAtUtcIsNull(Collection<Long> employeeIds);
 
+        @Query("select s from AttendanceSession s where s.clockInAtUtc is not null and s.clockOutAtUtc is null and s.autoClosedAtUtc is null")
+        List<AttendanceSession> findOpenSessionsNotAutoClosed();
+
     long countByNeedsReviewTrue();
 }
