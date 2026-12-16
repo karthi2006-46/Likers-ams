@@ -28,6 +28,7 @@ import { TextareaField } from '../../components/ui/Form'
 import { LinkButton } from '../../components/ui/LinkButton'
 import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { Pager } from '../../components/ui/Pager'
 import { SearchInput } from '../../components/ui/SearchInput'
 import { ErrorState, PageLoading } from '../../components/ui/States'
 import { useToast } from '../../components/ui/Toast'
@@ -46,11 +47,15 @@ export default function TeamAttendance() {
   const { toast } = useToast()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('ALL')
+  const [page, setPage] = useState(0)
   const [flagTarget, setFlagTarget] = useState<TeamAttendanceItem | null>(null)
   const [flagReason, setFlagReason] = useState('')
   const [flagError, setFlagError] = useState<string | null>(null)
 
-  const team = useQuery({ queryKey: ['attendance', 'team'], queryFn: getTeamAttendance })
+  const team = useQuery({
+    queryKey: ['attendance', 'team', page],
+    queryFn: () => getTeamAttendance(page),
+  })
   const review = useQuery({
     queryKey: ['attendance', 'review-summary'],
     queryFn: getAttendanceReviewSummary,
@@ -312,6 +317,14 @@ export default function TeamAttendance() {
             emptyTitle={employees.length === 0 ? 'No active employees' : 'No matches'}
             getRowKey={(item) => item.employeeId}
             minWidthClassName="min-w-[880px]"
+          />
+          <Pager
+            label="employees"
+            onPageChange={setPage}
+            page={team.data?.page ?? 0}
+            size={team.data?.size ?? 100}
+            totalElements={team.data?.totalElements ?? 0}
+            totalPages={team.data?.totalPages ?? 0}
           />
           <p className="text-xs leading-5 text-slate-500">
             Flagging a completed session opens an explanation request for the employee and keeps

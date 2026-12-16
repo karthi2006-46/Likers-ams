@@ -14,7 +14,7 @@ class PasswordPolicyTest {
                 new AmsSecurityProperties.Session(Duration.ofHours(8)),
                 new AmsSecurityProperties.Login(5, Duration.ofMinutes(15)),
                     new AmsSecurityProperties.Password(12),
-                    new AmsSecurityProperties.SessionCookie(false)
+                    new AmsSecurityProperties.Cors(java.util.List.of("http://localhost:5173"))
         ));
 
         assertThatThrownBy(() -> policy.validate("é".repeat(37)))

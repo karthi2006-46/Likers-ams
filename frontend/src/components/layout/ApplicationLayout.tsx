@@ -13,10 +13,12 @@ import { Topbar } from './Topbar'
 export function ApplicationLayout({
   onSignOut,
   signingOut,
+  signOutError,
   user,
 }: {
   onSignOut: () => void
   signingOut: boolean
+  signOutError?: string | null
   user: AuthenticatedUser
 }) {
   const location = useLocation()
@@ -100,6 +102,14 @@ export function ApplicationLayout({
             id="main-content"
             tabIndex={-1}
           >
+            {signOutError && (
+              <div
+                className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+                role="alert"
+              >
+                {signOutError}
+              </div>
+            )}
             <Outlet />
           </main>
           <footer className="mt-auto border-t border-slate-200/80 px-4 py-5 text-xs text-slate-500 sm:px-6 lg:px-8">

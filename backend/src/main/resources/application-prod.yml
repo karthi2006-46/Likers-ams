@@ -1,0 +1,18 @@
+# Production profile. Activate with SPRING_PROFILES_ACTIVE=prod.
+# Requires HTTPS. Set the real frontend origin(s) through
+# AMS_SECURITY_CORS_ALLOWED_ORIGINS and all secrets through environment variables.
+# DB_USERNAME and DB_PASSWORD have no defaults here: the application refuses to
+# start without them, and ProductionDatabaseGuard rejects root or an empty password.
+spring:
+  datasource:
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+        http-only: true
+        # Use "none" only if the frontend and API are on different sites (requires
+        # HTTPS and secure=true); otherwise keep "lax".
+        same-site: ${AMS_SESSION_COOKIE_SAME_SITE:lax}

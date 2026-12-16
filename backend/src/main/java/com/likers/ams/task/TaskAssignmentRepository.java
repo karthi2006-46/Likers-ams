@@ -15,6 +15,14 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
 
     Page<TaskAssignment> findByEmployee_Id(Long employeeId, Pageable pageable);
 
+    @Query("""
+            select assignment from TaskAssignment assignment
+            where assignment.status <> com.likers.ams.task.TaskAssignmentStatus.DONE
+              and assignment.status <> com.likers.ams.task.TaskAssignmentStatus.CANCELLED
+              and coalesce(assignment.effectiveDueOn, assignment.task.dueOn) < :today
+            """)
+    Page<TaskAssignment> findOverdue(@Param("today") java.time.LocalDate today, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select assignment from TaskAssignment assignment where assignment.id = :assignmentId")
     Optional<TaskAssignment> findByIdForUpdate(@Param("assignmentId") Long assignmentId);

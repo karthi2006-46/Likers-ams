@@ -48,7 +48,10 @@ public class Schedule {
     private LocalTime allowedEndTime;
 
     @Column(name = "grace_period_minutes")
-        private Integer gracePeriodMinutes = 10;
+    private Integer gracePeriodMinutes;
+
+    @Column(name = "break_allowance_minutes")
+    private Integer breakAllowanceMinutes;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "schedule_working_day", joinColumns = @JoinColumn(name = "schedule_id"))
@@ -134,6 +137,14 @@ public class Schedule {
 
     public void setGracePeriodMinutes(Integer gracePeriodMinutes) {
         this.gracePeriodMinutes = gracePeriodMinutes;
+    }
+
+    public Integer getBreakAllowanceMinutes() {
+        return breakAllowanceMinutes;
+    }
+
+    public void setBreakAllowanceMinutes(Integer breakAllowanceMinutes) {
+        this.breakAllowanceMinutes = breakAllowanceMinutes;
     }
 
     public Set<Integer> getWorkingDays() {

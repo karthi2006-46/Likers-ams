@@ -22,6 +22,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +39,8 @@ class PasswordChangeServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private SessionRegistry sessionRegistry;
+    @Mock
+    private com.likers.ams.notification.NotificationService notificationService;
 
     private PasswordChangeService service;
     private EmployeeAccount account;
@@ -49,7 +53,7 @@ class PasswordChangeServiceTest {
                 new AmsSecurityProperties.Session(Duration.ofHours(8)),
                 new AmsSecurityProperties.Login(5, Duration.ofMinutes(15)),
                     new AmsSecurityProperties.Password(12),
-                    new AmsSecurityProperties.SessionCookie(false)
+                    new AmsSecurityProperties.Cors(java.util.List.of("http://localhost:5173"))
         );
         service = new PasswordChangeService(
                 employeeAccountRepository,
@@ -57,8 +61,11 @@ class PasswordChangeServiceTest {
                 passwordEncoder,
                 sessionRegistry,
                 new PasswordPolicy(securityProperties),
+                notificationService,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
+        lenient().when(authEventRepository.save(any(AuthEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         account = new EmployeeAccount();
         account.setId(42L);
         account.setLoginId("employee-1");

@@ -74,7 +74,7 @@ class ScheduleManagementServiceTest {
         assertThat(response.id()).isEqualTo(SCHEDULE_ID);
         assertThat(response.name()).isEqualTo("Weekday shift");
         assertThat(response.workingDays()).containsExactly(1, 2, 3, 4, 5);
-        assertThat(response.gracePeriodMinutes()).isEqualTo(10);
+        assertThat(response.gracePeriodMinutes()).isNull();
         ArgumentCaptor<Schedule> scheduleCaptor = ArgumentCaptor.forClass(Schedule.class);
         verify(scheduleRepository).save(scheduleCaptor.capture());
         assertThat(scheduleCaptor.getValue().getCreatedAtUtc())
@@ -101,6 +101,7 @@ class ScheduleManagementServiceTest {
                 null,
                 null,
                 null,
+                null,
                 Set.of(1, 2, 3, 4, 5)
         );
 
@@ -122,6 +123,7 @@ class ScheduleManagementServiceTest {
                 LocalTime.of(7, 0),
                 LocalTime.of(11, 0),
                 10,
+                null,
                 Set.of(1, 2, 3, 4, 5)
         );
         when(scheduleRepository.save(any(Schedule.class))).thenAnswer(invocation -> {
@@ -318,6 +320,7 @@ class ScheduleManagementServiceTest {
                 ScheduleType.FIXED,
                 LocalTime.of(9, 0),
                 LocalTime.of(17, 0),
+                null,
                 null,
                 null,
                 null,

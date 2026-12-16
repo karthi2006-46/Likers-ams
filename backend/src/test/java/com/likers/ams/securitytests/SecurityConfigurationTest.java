@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.sessionCookie.secure=false"
+                "ams.security.cors.allowed-origins=http://localhost:5173"
         }
 )
 @AutoConfigureMockMvc

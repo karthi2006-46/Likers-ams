@@ -4,6 +4,8 @@ import com.likers.ams.attendance.AttendanceDayStatus;
 import com.likers.ams.notification.NotificationService;
 import com.likers.ams.schedule.ScheduleManagementService;
 import com.likers.ams.schedule.api.ScheduleResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,7 @@ import java.util.Optional;
         havingValue = "true",
         matchIfMissing = false)
 public class AttendanceAutoCloseJob {
+    private static final Logger log = LoggerFactory.getLogger(AttendanceAutoCloseJob.class);
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceBreakRepository attendanceBreakRepository;
     private final ScheduleManagementService scheduleManagementService;
@@ -35,6 +38,11 @@ public class AttendanceAutoCloseJob {
         this.attendanceBreakRepository = attendanceBreakRepository;
         this.scheduleManagementService = scheduleManagementService;
         this.notificationService = notificationService;
+        log.warn(
+                "AttendanceAutoCloseJob is ENABLED, but it conflicts with Attendance Policy v1.1: "
+                        + "it closes open sessions at shift end instead of leaving them INCOMPLETE for review. "
+                        + "Keep ams.attendance.auto-close.enabled=false unless the owner explicitly re-approves it."
+        );
     }
 
     @Transactional
@@ -130,8 +138,6 @@ public class AttendanceAutoCloseJob {
                 status = AttendanceDayStatus.ABSENT;
             } else if (isLate) {
                 status = AttendanceDayStatus.LATE;
-                } else if (workedMinutes * 2 < schedule.requiredMinutes()) {
-                status = AttendanceDayStatus.HALF_DAY;
             } else {
                 status = AttendanceDayStatus.PRESENT;
             }

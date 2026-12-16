@@ -2,6 +2,7 @@ package com.likers.ams.task.api;
 
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.task.TaskAssignmentStatus;
+import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskManagementService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
@@ -35,9 +36,14 @@ public class EmployeeTaskController {
     );
 
     private final TaskManagementService taskManagementService;
+    private final TaskExtensionService taskExtensionService;
 
-    public EmployeeTaskController(TaskManagementService taskManagementService) {
+    public EmployeeTaskController(
+            TaskManagementService taskManagementService,
+            TaskExtensionService taskExtensionService
+    ) {
         this.taskManagementService = taskManagementService;
+        this.taskExtensionService = taskExtensionService;
     }
 
     @GetMapping("/assignments")
@@ -111,6 +117,26 @@ public class EmployeeTaskController {
 
     private Pageable bounded(Pageable pageable) {
         return bounded(pageable, ASSIGNMENT_SORT_FIELDS);
+    }
+
+    @PostMapping("/assignments/{assignmentId}/extension-requests")
+    public TaskExtensionResponse requestExtension(
+            @PathVariable Long assignmentId,
+            @Valid @RequestBody TaskExtensionSubmission request,
+            @AuthenticationPrincipal AccountPrincipal employee
+    ) {
+        return taskExtensionService.request(employee.getEmployeeId(), assignmentId, request);
+    }
+
+    @GetMapping("/extension-requests")
+    public org.springframework.data.domain.Page<TaskExtensionResponse> myExtensionRequests(
+            @AuthenticationPrincipal AccountPrincipal employee,
+            @PageableDefault(size = 20) Pageable pageable
+    ) {
+        return taskExtensionService.myRequests(
+                employee.getEmployeeId(),
+                PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE))
+        );
     }
 
     private Pageable bounded(Pageable pageable, Set<String> allowedSortFields) {
