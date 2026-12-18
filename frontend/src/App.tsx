@@ -24,17 +24,12 @@ const TeamAttendance = lazy(() => import('./features/attendance/TeamAttendance')
 const MyAttendance = lazy(() => import('./features/attendance/MyAttendance'))
 const MyHours = lazy(() => import('./features/attendance/MyHours'))
 const MyTasks = lazy(() => import('./features/tasks/MyTasks'))
-const WorkReport = lazy(() => import('./features/workreport/WorkReport'))
 const EmployeeManagement = lazy(() => import('./features/employees/EmployeeManagement'))
 const ScheduleManagement = lazy(() => import('./features/schedules/ScheduleManagement'))
 const LeaveManagement = lazy(() => import('./features/leave/LeaveManagement'))
 const TaskManagement = lazy(() => import('./features/tasks/TaskManagement'))
 const AttendanceReviews = lazy(() => import('./features/attendance/AttendanceReviews'))
 const AttendanceReports = lazy(() => import('./features/reports/AttendanceReports'))
-const PayrollReports = lazy(() => import('./features/reports/PayrollReports'))
-const Approvals = lazy(() => import('./features/approvals/Approvals'))
-const AdminWorkReports = lazy(() => import('./features/workreport/AdminWorkReports'))
-const BusinessSettings = lazy(() => import('./features/settings/BusinessSettings'))
 const AuditLog = lazy(() => import('./features/audit/AuditLog'))
 const Notifications = lazy(() => import('./features/notifications/Notifications'))
 const ProfileSettings = lazy(() => import('./features/profile/ProfileSettings'))
@@ -147,12 +142,7 @@ function App() {
         setUser(null)
         setNotice('Your session expired. Sign in again.')
       } else {
-        const status = (error as { response?: { status?: number } }).response?.status
-        setErrorMessage(
-          status === 409
-            ? 'End your break first'
-            : responseMessage(error, 'Sign-out failed. Try again.'),
-        )
+        setErrorMessage(responseMessage(error, 'Sign-out failed. Try again.'))
       }
     } finally {
       setSigningOut(false)
@@ -182,7 +172,6 @@ function App() {
             <ApplicationLayout
               onSignOut={() => void signOut()}
               signingOut={signingOut}
-              signOutError={errorMessage}
               user={user}
             />
           }
@@ -239,18 +228,6 @@ function App() {
               ) : (
                 <Suspense fallback={<PageLoading label="Loading your tasks…" />}>
                   <MyTasks />
-                </Suspense>
-              )
-            }
-          />
-          <Route
-            path="work-report"
-            element={
-              isAdmin ? (
-                <Navigate replace to="/" />
-              ) : (
-                <Suspense fallback={<PageLoading label="Loading your work report…" />}>
-                  <WorkReport />
                 </Suspense>
               )
             }
@@ -313,54 +290,6 @@ function App() {
               <Suspense fallback={<PageLoading label="Loading reports…" />}>
                 <AttendanceReports role={role} />
               </Suspense>
-            }
-          />
-          <Route
-            path="reports/payroll"
-            element={
-              isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading payroll reports…" />}>
-                  <PayrollReports />
-                </Suspense>
-              ) : (
-                <Navigate replace to="/" />
-              )
-            }
-          />
-          <Route
-            path="approvals"
-            element={
-              isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading approvals…" />}>
-                  <Approvals />
-                </Suspense>
-              ) : (
-                <Navigate replace to="/" />
-              )
-            }
-          />
-          <Route
-            path="work-reports/admin"
-            element={
-              isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading work reports…" />}>
-                  <AdminWorkReports />
-                </Suspense>
-              ) : (
-                <Navigate replace to="/" />
-              )
-            }
-          />
-          <Route
-            path="settings"
-            element={
-              isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading business settings…" />}>
-                  <BusinessSettings />
-                </Suspense>
-              ) : (
-                <Navigate replace to="/" />
-              )
             }
           />
           <Route

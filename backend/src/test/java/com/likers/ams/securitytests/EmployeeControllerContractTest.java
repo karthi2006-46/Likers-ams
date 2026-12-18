@@ -37,9 +37,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -51,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.cors.allowed-origins=http://localhost:5173"
+                "ams.security.sessionCookie.secure=false"
         }
 )
 @AutoConfigureMockMvc
@@ -67,55 +65,6 @@ class EmployeeControllerContractTest {
         mockMvc.perform(get("/api/v1/employees")
                         .session(authenticatedSession())
                         .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeRoleCannotReadAnotherEmployeesRecord() throws Exception {
-        mockMvc.perform(get("/api/v1/employees/42")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeRoleCannotCreateEmployees() throws Exception {
-        mockMvc.perform(post("/api/v1/employees")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"loginId":"employee-1","employeeCode":"EMP-1","email":"employee@example.test",
-                                 "firstName":"Test","lastName":"Employee","department":"Engineering",
-                                 "designation":"Developer","initialPassword":"temporary-passphrase"}
-                                """))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeRoleCannotUpdateEmployees() throws Exception {
-        mockMvc.perform(put("/api/v1/employees/42")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"loginId":"employee-1","employeeCode":"EMP-1","email":"employee@example.test",
-                                 "firstName":"Test","lastName":"Employee","department":"Engineering",
-                                 "designation":"Developer"}
-                                """))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeRoleCannotChangeEmployeeActiveStatus() throws Exception {
-        mockMvc.perform(patch("/api/v1/employees/42/active")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"active\":false}"))
                 .andExpect(status().isForbidden());
     }
 

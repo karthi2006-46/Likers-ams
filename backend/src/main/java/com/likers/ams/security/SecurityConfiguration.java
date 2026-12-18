@@ -1,9 +1,8 @@
 package com.likers.ams.security;
 
 import com.likers.ams.auth.AccountPrincipal;
+import com.likers.ams.auth.AuthEventLogoutHandler;
 import com.likers.ams.auth.AuthEventService;
-import com.likers.ams.common.api.TraceIdFilter;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSessionListener;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
@@ -113,6 +112,11 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    AuthEventLogoutHandler authEventLogoutHandler(AuthEventService authEventService) {
+        return new AuthEventLogoutHandler(authEventService);
+    }
+
+    @Bean
     ServletListenerRegistrationBean<HttpSessionListener> sessionLifecycleListenerRegistration(
             AuthEventService authEventService
     ) {
@@ -125,7 +129,8 @@ public class SecurityConfiguration {
             CsrfTokenRepository csrfTokenRepository,
             SecurityContextRepository securityContextRepository,
             SessionRegistry sessionRegistry,
-            AbsoluteSessionExpirationFilter absoluteSessionExpirationFilter
+            AbsoluteSessionExpirationFilter absoluteSessionExpirationFilter,
+            AuthEventLogoutHandler authEventLogoutHandler
     ) throws Exception {
         return http
                 .cors(Customizer.withDefaults())   // uses corsConfigurationSource() below
@@ -159,7 +164,11 @@ public class SecurityConfiguration {
                                             .equals(authority.getAuthority()));
                             return new AuthorizationDecision(canAccess);
                         }))
-                .logout(AbstractHttpConfigurer::disable)
+                .logout(logout -> logout
+                        .logoutUrl("/api/v1/auth/logout")
+                        .addLogoutHandler(authEventLogoutHandler)
+                        .logoutSuccessHandler((request, response, authentication) ->
+                                response.setStatus(204)))
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .build();
@@ -169,7 +178,7 @@ public class SecurityConfiguration {
         return (request, response, exception) -> {
             response.setStatus(401);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter().write(errorBody(request, "UNAUTHENTICATED", "Authentication required."));
+            response.getWriter().write("{\"code\":\"UNAUTHENTICATED\",\"message\":\"Authentication required.\"}");
         };
     }
 
@@ -177,23 +186,18 @@ public class SecurityConfiguration {
         return (request, response, exception) -> {
             response.setStatus(403);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter().write(errorBody(request, "FORBIDDEN", "Access denied."));
+            response.getWriter().write("{\"code\":\"FORBIDDEN\",\"message\":\"Access denied.\"}");
         };
     }
 
-    private String errorBody(HttpServletRequest request, String code, String message) {
-        Object traceId = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
-        if (traceId == null) {
-            return "{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}";
-        }
-        return "{\"code\":\"" + code + "\",\"message\":\"" + message
-                + "\",\"traceId\":\"" + traceId + "\"}";
-    }
-
     @Bean
-    CorsConfigurationSource corsConfigurationSource(AmsSecurityProperties securityProperties) {
+    CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(securityProperties.cors().allowedOrigins());
+        configuration.setAllowedOrigins(List.of(
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:3000",
+                "http://localhost:8080"));
         configuration.setAllowCredentials(true);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(

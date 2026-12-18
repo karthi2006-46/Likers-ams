@@ -9,8 +9,6 @@ import com.likers.ams.schedule.api.ScheduleAssignmentResponse;
 import com.likers.ams.schedule.api.ScheduleDefinitionRequest;
 import com.likers.ams.schedule.api.SchedulePageResponse;
 import com.likers.ams.schedule.api.ScheduleResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,8 +30,6 @@ import java.util.TreeSet;
 
 @Service
 public class ScheduleManagementService {
-    private static final Logger log = LoggerFactory.getLogger(ScheduleManagementService.class);
-
     private final ScheduleRepository scheduleRepository;
     private final ScheduleAssignmentRepository assignmentRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
@@ -161,6 +157,9 @@ public class ScheduleManagementService {
         validateEffectiveDates(effectiveFrom, effectiveTo);
         EmployeeAccount employee = employeeAccountRepository.findByIdForUpdate(employeeId)
                 .orElseThrow(() -> new EmployeeNotFoundException(employeeId));
+            if (employee.getRole() != EmployeeRole.EMPLOYEE) {
+                throw new EmployeeNotFoundException(employeeId);
+            }
             if (!employee.isActive()) {
                 throw new ScheduleConflictException("An inactive employee cannot receive a schedule assignment.");
             }
@@ -283,9 +282,10 @@ public class ScheduleManagementService {
 
         if (request.scheduleType() == ScheduleType.FIXED) {
             if (request.fixedStartTime() == null || request.fixedEndTime() == null
-                    || !request.fixedEndTime().isAfter(request.fixedStartTime())) {
+                    || !request.fixedEndTime().isAfter(request.fixedStartTime())
+                    || request.requiredMinutes() != null) {
                 throw new ScheduleValidationException(
-                        "A fixed schedule requires start and end times."
+                        "A fixed schedule requires start and end times and cannot set required minutes."
                 );
             }
         } else if (request.fixedStartTime() != null || request.fixedEndTime() != null
@@ -310,14 +310,7 @@ public class ScheduleManagementService {
         schedule.setRequiredMinutes(request.requiredMinutes());
         schedule.setAllowedStartTime(request.allowedStartTime());
         schedule.setAllowedEndTime(request.allowedEndTime());
-        schedule.setGracePeriodMinutes(request.gracePeriodMinutes());
-        schedule.setBreakAllowanceMinutes(request.breakAllowanceMinutes());
-        if (request.scheduleType() == ScheduleType.FIXED && request.gracePeriodMinutes() == null) {
-            log.warn(
-                    "Schedule '{}' has no grace period configured. Lateness uses 0 minutes until an admin sets one.",
-                    name
-            );
-        }
+            schedule.setGracePeriodMinutes(request.gracePeriodMinutes() != null ? request.gracePeriodMinutes() : 10);
         schedule.setWorkingDays(request.workingDays());
     }
 
@@ -332,7 +325,6 @@ public class ScheduleManagementService {
                 schedule.getAllowedStartTime(),
                 schedule.getAllowedEndTime(),
                 schedule.getGracePeriodMinutes(),
-                schedule.getBreakAllowanceMinutes(),
                 new ArrayList<>(new TreeSet<>(schedule.getWorkingDays())),
                 schedule.isActive(),
                 schedule.getCreatedAtUtc(),

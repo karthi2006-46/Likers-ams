@@ -20,14 +20,6 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     Optional<AttendanceSession> findByEmployee_IdAndWorkday(Long employeeId, LocalDate workday);
 
-    List<AttendanceSession> findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(Long employeeId, LocalDate workday);
-
-    boolean existsByEmployee_IdAndWorkday(Long employeeId, LocalDate workday);
-
-    List<AttendanceSession> findByWorkdayAndWasLateTrue(LocalDate workday);
-
-    List<AttendanceSession> findByClockOutAtUtcIsNull();
-
     Optional<AttendanceSession> findByIdAndEmployee_Id(Long id, Long employeeId);
 
     Page<AttendanceSession> findByNeedsReviewTrue(Pageable pageable);

@@ -1,6 +1,5 @@
 package com.likers.ams.auth;
 
-import com.likers.ams.notification.NotificationService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,7 +18,6 @@ public class PasswordChangeService {
     private final PasswordEncoder passwordEncoder;
     private final SessionRegistry sessionRegistry;
     private final PasswordPolicy passwordPolicy;
-    private final NotificationService notificationService;
     private final Clock clock;
 
     public PasswordChangeService(
@@ -28,7 +26,6 @@ public class PasswordChangeService {
             PasswordEncoder passwordEncoder,
             SessionRegistry sessionRegistry,
             PasswordPolicy passwordPolicy,
-            NotificationService notificationService,
             Clock clock
     ) {
         this.employeeAccountRepository = employeeAccountRepository;
@@ -36,7 +33,6 @@ public class PasswordChangeService {
         this.passwordEncoder = passwordEncoder;
         this.sessionRegistry = sessionRegistry;
         this.passwordPolicy = passwordPolicy;
-        this.notificationService = notificationService;
         this.clock = clock;
     }
 
@@ -64,19 +60,12 @@ public class PasswordChangeService {
         account.setPasswordHash(passwordEncoder.encode(newPassword));
         account.setMustChangePassword(false);
         account.setUpdatedAtUtc(now);
-        AuthEvent event = authEventRepository.save(new AuthEvent(
+        authEventRepository.save(new AuthEvent(
                 account.getId(),
                 account.getLoginId(),
                 AuthEventType.PASSWORD_CHANGED,
                 now
         ));
-        notificationService.notifyEmployee(
-                account.getId(),
-                "ACCOUNT",
-                "Password changed",
-                "Your password was changed and other sessions were signed out.",
-                "PASSWORD_CHANGED:" + account.getId() + ":" + event.getId()
-        );
         sessionRegistry.getAllSessions(principal, false)
                 .forEach(session -> session.expireNow());
     }

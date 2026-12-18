@@ -1,83 +1,50 @@
 # Likers AMS
 
-Likers Software Solutions Attendance Management System (Spring Boot 3.5 + React 19 + MySQL 8).
+Likers Software Solutions Attendance Management System. Phases 3–9 cover authentication, Admin employee account management, schedules, holidays, single-session attendance, breaks, task management/timers, dashboards, and attendance history.
 
 ## Requirements
 
 - Java 21 and Maven 3.9+
 - Node.js 24+ and npm
-- MySQL 8.0.16+ (InnoDB, `utf8mb4`)
+- MySQL 8.0.16+ and MySQL Workbench
 
-## Quick start
-
-```powershell
-# 1. Database (review first; never run against production)
-#    Fresh install: database\create_tables.sql then database\indexes.sql
-#    Existing database: docs-internal\db-changes\RUN_ORDER.md
-
-# 2. Backend
-cd backend
-mvn test
-mvn spring-boot:run
-
-# 3. Frontend (new terminal)
-cd frontend
-npm ci
-npm run dev
-```
+The current development environment has Java 21, Maven 3.9, Node 24, and npm installed. MySQL client/server availability has not been verified; the `mysql` command is not installed.
 
 ## Database setup
 
-The application uses Hibernate `ddl-auto=validate` and never creates or updates the schema at runtime. SQL initialization is disabled.
+Database administration is manual in MySQL Workbench. Do not run these draft scripts against an existing or production database. Review and approve the schema and confirm the server version first. The scripts use enforced MySQL `CHECK` constraints and target MySQL 8.0.16 or later.
 
-- **Fresh development database:** create/select `likers_ams` manually in MySQL Workbench, then run `database\create_tables.sql` and `database\indexes.sql`.
-- **Existing database:** apply the reviewed scripts in `docs-internal/db-changes/` in the order documented in `docs-internal/db-changes/RUN_ORDER.md`. Take a `mysqldump` backup first, especially before `04_flexible_attendance_sessions.sql`.
-- The scripts are not run automatically and must not be run against production without an approved migration/backup plan.
-- `database/create_tables.sql` is the consolidated target schema (live tables + the additive db-change tables). `database/phase5_schedule_grace_period.sql` and `database/phase17_attendance_day_status.sql` are historical one-time patches; inspect before using them.
+For a new development database, create/select `likers_ams` manually in Workbench, then, after schema approval, run:
 
-Verify in Workbench:
+1. `database\create_tables.sql`
+2. `database\indexes.sql`
 
-```sql
-SHOW TABLES;
-SELECT table_name, engine, table_collation
-FROM information_schema.tables
-WHERE table_schema = DATABASE();
+The full-schema scripts do not create or drop a database, seed data, or execute automatically. `database\phase5_schedule_grace_period.sql` is an optional manual one-time adjustment for an earlier draft install; inspect the target first and execute its `ALTER TABLE` only if the column is absent and approved. Verify tables, foreign keys, unique constraints, and indexes in Workbench. No schema has been installed by this project.
+
+## Backend
+
+Configure local environment variables in PowerShell; do not put credentials in source files:
+
+```powershell
+$env:DB_URL = "jdbc:mysql://localhost:3306/likers_ams?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
+$env:DB_USERNAME = "root"
+$env:DB_PASSWORD = "<your local MySQL password>"
+$env:AMS_COMPANY_TIME_ZONE = "<management-approved IANA timezone>"
 ```
 
-## Environment variables
+`backend\src\main\resources\application.properties` defaults to the local URL and `root` username shown above. `DB_PASSWORD` and `AMS_COMPANY_TIME_ZONE` have no defaults. Clock In, current-workday status/duplicate Clock Out lookup, and schedule-assignment closure require a valid management-approved IANA timezone; those paths return `503` until configured. An already-active session can still be displayed and clocked out using its persisted timezone. The application does not assume `Asia/Kolkata`.
 
-Copy `.env.example` values into your shell. Never commit real values.
+```powershell
+cd backend
+mvn test
+mvn spring-boot:run
+```
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `DB_URL` | local `likers_ams` JDBC URL | MySQL connection |
-| `DB_USERNAME` | `root` | MySQL user (use a least-privilege user in production) |
-| `DB_PASSWORD` | none | MySQL password |
-| `SERVER_PORT` | `8080` | HTTP port |
-| `AMS_SESSION_IDLE_TIMEOUT` | `30m` | Session idle timeout |
-| `AMS_SESSION_ABSOLUTE_TIMEOUT` | `8h` | Session absolute timeout (pending activation decision) |
-| `AMS_SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
-| `AMS_SESSION_COOKIE_SAME_SITE` | `lax` | Cookie SameSite |
-| `AMS_COMPANY_TIME_ZONE` | `Asia/Kolkata` | Company IANA timezone (validated at startup) |
-| `AMS_AUTH_MAX_FAILED_ATTEMPTS` | `5` | Failed logins before lockout |
-| `AMS_AUTH_LOCKOUT_DURATION` | `15m` | Lockout duration |
-| `AMS_PASSWORD_MIN_LENGTH` | `12` | Minimum password length |
-| `AMS_BOOTSTRAP_ADMIN_*` | disabled | One-time Admin bootstrap |
-| `AMS_ATTENDANCE_AUTO_CLOSE_ENABLED` | `false` | Legacy auto-close job (conflicts with policy; keep disabled) |
-| `AMS_SECURITY_CORS_ALLOWED_ORIGINS` | local Vite origins | Comma-separated frontend origins |
-| `AMS_RESEND_API_KEY` | empty | Resend API key (never commit) |
-| `AMS_EMAIL_ENABLED` | `false` | Enable real email delivery |
-| `AMS_EMAIL_FROM` | empty | Verified sender address |
-| `AMS_EMAIL_DAILY_LIMIT` | `90` | Daily email cap |
-| `AMS_MAIL_HOST` / `AMS_MAIL_PORT` / `AMS_MAIL_USERNAME` | `smtp.resend.com` / `587` / `resend` | Resend SMTP |
-| `AMS_FRONTEND_BASE_URL` | `http://localhost:5173` | Link target in emails |
-| `VITE_API_BASE_URL` | `/api/v1` | Frontend API base URL |
-
-Profiles: `application-dev.yml` (local HTTP) and `application-prod.yml` (HTTPS, `Secure` cookie).
+Hibernate is configured with `ddl-auto=validate`; SQL initialization is disabled. The application cannot start successfully until the approved schema is installed and the connection variables point to it. Do not change validation to `create`, `create-drop`, or `update`.
 
 ### One-time Admin bootstrap
 
-The runner is disabled by default and refuses to create a second Admin. Supply the temporary password through the environment, never source files:
+The bootstrap runner is disabled by default and refuses to create an Admin if one already exists. Run it only after the approved schema has been installed and verified. Provide the initial account details and temporary password through environment variables; never place the password in source control or command history:
 
 ```powershell
 $env:AMS_BOOTSTRAP_ADMIN_LOGIN_ID = "admin"
@@ -85,44 +52,40 @@ $env:AMS_BOOTSTRAP_ADMIN_EMPLOYEE_CODE = "ADMIN-001"
 $env:AMS_BOOTSTRAP_ADMIN_EMAIL = "admin@example.com"
 $env:AMS_BOOTSTRAP_ADMIN_FIRST_NAME = "System"
 $env:AMS_BOOTSTRAP_ADMIN_LAST_NAME = "Administrator"
-$env:AMS_BOOTSTRAP_ADMIN_TEMPORARY_PASSWORD = Read-Host "Temporary Admin password"
+$bootstrapPassword = Read-Host "Temporary Admin password (at least 12 characters)" -AsSecureString
+$passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($bootstrapPassword)
+try {
+    $env:AMS_BOOTSTRAP_ADMIN_TEMPORARY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer)
+}
+
 mvn spring-boot:run "-Dspring-boot.run.arguments=--spring.main.web-application-type=none,--ams.bootstrap.admin.enabled=true"
+
+Remove-Item Env:AMS_BOOTSTRAP_ADMIN_LOGIN_ID, Env:AMS_BOOTSTRAP_ADMIN_EMPLOYEE_CODE, Env:AMS_BOOTSTRAP_ADMIN_EMAIL, Env:AMS_BOOTSTRAP_ADMIN_FIRST_NAME, Env:AMS_BOOTSTRAP_ADMIN_LAST_NAME, Env:AMS_BOOTSTRAP_ADMIN_TEMPORARY_PASSWORD
+$bootstrapPassword.Dispose()
 ```
 
-The first sign-in forces a password change.
+The command uses a MySQL advisory lock to prevent concurrent bootstrap attempts, hashes the temporary password with BCrypt, and requires a password change at first sign-in. It does not create or alter tables. See [API_DOCUMENTATION.md](API_DOCUMENTATION.md) for the authentication endpoints and CSRF/session flow.
 
-## Email (Resend) setup and go-live checklist
+Set `AMS_SESSION_COOKIE_SECURE=true` when serving the application over HTTPS outside local HTTP development.
+Admin-created employees receive an initial temporary password entered by an Admin and must change it at first sign-in. Use a secure channel to deliver that password; do not put it in tickets, source control, or logs. Employee API details are in [API_DOCUMENTATION.md](API_DOCUMENTATION.md).
 
-The code supports Resend SMTP; it is **not enabled** in this environment.
-
-1. Create a Resend account and add the sending domain.
-2. Add the DNS records Resend shows (SPF, DKIM; DMARC recommended) and wait for verification.
-3. Create an API key with sending permission and store it only as `AMS_RESEND_API_KEY`.
-4. Set `AMS_EMAIL_FROM` to an address on the verified domain.
-5. Start with `AMS_EMAIL_ENABLED=true` and a low `AMS_EMAIL_DAILY_LIMIT`.
-6. Send a test notification and confirm delivery plus the outbox retry behavior.
-7. Before enabling in production, decide the backlog expiry rule for old PENDING emails (they would otherwise send when email is first enabled).
-
-## Tests and build
+## Frontend
 
 ```powershell
-cd backend
-mvn test
-
-cd ..\frontend
-$env:NODE_OPTIONS='--max-old-space-size=4096'   # required on low-memory machines
-npx vitest run --maxWorkers=2
+cd frontend
+npm ci
+npm run dev
 npm run lint
+npm test
 npm run build
 ```
 
-## Project layout
-
-- `backend/` Spring Boot API, services, jobs, tests.
-- `frontend/` React + TypeScript + Vite app, Vitest tests.
-- `database/` schema and historical SQL patches.
-- `docs-internal/` policy prompt, decisions, traceability, release readiness, and reviewed database change scripts.
+Vite runs on its default development port and proxies `/api` to `http://localhost:8080` by default. Override the proxy target with `AMS_BACKEND_URL`. The API client base URL is configurable with `VITE_API_BASE_URL` (see `frontend\.env.example`). Employee attendance, tasks/timers, hours/history, and Admin team attendance summaries are connected to their authorized APIs. Leave, attendance review/corrections, reports, notifications, and settings remain in progress.
 
 ## Current status
 
-All v3.2 policy phases (audit through frontend) are implemented and covered by local automated tests. **Not production-ready:** see `docs-internal/RELEASE_READINESS_REPORT.md` for blockers (migration ownership, Resend setup, pending policy decisions, email backlog rule, Flyway leftover, disabled `AttendanceAutoCloseJob`, Latin-only PDF font). Payroll calculations, salary, overtime rates and deductions are out of scope for this release.
+Phases 3–9 implement server-session authentication, password changes/lockout, Admin employee-account CRUD, schedules/holidays, single-session attendance, multiple breaks, task assignments/timers, employee dashboards/history, and Admin team-state/review summaries. `docs\IMPLEMENTATION_PROGRESS.md` tracks active phase status. Phases 10–17 remain unimplemented or in progress, including Admin-controlled leave, attendance review/corrections, policy-dependent absence/LOP, reports, notifications, audit search/settings, and full frontend integration. Employee self-service leave requests, payroll calculations, and automatic database migration are excluded. Database validation requires an approved schema manually installed in MySQL Workbench and has not been performed.
+
+No Docker, Docker Compose, Flyway, Liquibase, automatic schema updates, or database reset scripts are used.

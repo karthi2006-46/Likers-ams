@@ -28,39 +28,3 @@ export async function markNotificationRead(id: number): Promise<NotificationItem
   const { data } = await apiClient.patch<NotificationItem>(`/notifications/${id}/read`)
   return data
 }
-
-export async function getUnreadNotificationCount(): Promise<number> {
-  const { data } = await apiClient.get<{ unreadCount: number }>('/notifications/unread-count')
-  return data.unreadCount
-}
-
-export async function markAllNotificationsRead(): Promise<number> {
-  const { data } = await apiClient.patch<{ markedRead: number }>('/notifications/read-all')
-  return data.markedRead
-}
-
-export type NotificationChannel = 'IN_APP' | 'EMAIL'
-
-export interface NotificationPreference {
-  category: string
-  channel: NotificationChannel
-  enabled: boolean
-  critical: boolean
-}
-
-export async function listNotificationPreferences(): Promise<NotificationPreference[]> {
-  const { data } = await apiClient.get<NotificationPreference[]>('/notifications/preferences')
-  return data
-}
-
-export async function updateNotificationPreference(request: {
-  category: string
-  channel: NotificationChannel
-  enabled: boolean
-}): Promise<NotificationPreference> {
-  const { data } = await apiClient.put<NotificationPreference>(
-    '/notifications/preferences',
-    request,
-  )
-  return data
-}

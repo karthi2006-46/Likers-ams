@@ -30,14 +30,4 @@ public interface HolidayRepository extends JpaRepository<Holiday, Long> {
             @Param("toDate") LocalDate toDate,
             Pageable pageable
     );
-
-    @Query("""
-            select count(holiday) > 0 from Holiday holiday
-            where holiday.holidayDate = :date
-              and holiday.active = true
-              and (holiday.appliesGlobally = true
-                   or exists (select 1 from HolidayScope scope
-                              where scope.holiday = holiday and scope.employee.id = :employeeId))
-            """)
-    boolean existsApplicableHoliday(@Param("employeeId") Long employeeId, @Param("date") LocalDate date);
 }

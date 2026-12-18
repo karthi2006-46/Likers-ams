@@ -16,7 +16,6 @@ public record ScheduleResponse(
         LocalTime allowedStartTime,
         LocalTime allowedEndTime,
         Integer gracePeriodMinutes,
-        Integer breakAllowanceMinutes,
         List<Integer> workingDays,
         boolean active,
         LocalDateTime createdAtUtc,

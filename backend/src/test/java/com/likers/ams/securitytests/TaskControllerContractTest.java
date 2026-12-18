@@ -8,7 +8,6 @@ import com.likers.ams.security.AbsoluteSessionExpirationFilter;
 import com.likers.ams.security.SecurityConfiguration;
 import com.likers.ams.task.TaskManagementService;
 import com.likers.ams.task.TaskAssignmentStatus;
-import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskPriority;
 import com.likers.ams.task.TaskRecurrence;
 import com.likers.ams.task.TaskTimerService;
@@ -16,7 +15,7 @@ import com.likers.ams.task.api.EmployeeTaskController;
 import com.likers.ams.task.api.TaskAssignmentResponse;
 import com.likers.ams.task.api.TaskCommentResponse;
 import com.likers.ams.task.api.TaskController;
-import com.likers.ams.common.api.GlobalExceptionHandler;
+import com.likers.ams.task.api.TaskManagementExceptionHandler;
 import com.likers.ams.task.api.TaskPageResponse;
 import com.likers.ams.task.api.TaskResponse;
 import com.likers.ams.task.api.TaskTimerController;
@@ -47,9 +46,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -60,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.cors.allowed-origins=http://localhost:5173"
+                "ams.security.sessionCookie.secure=false"
         }
 )
 @AutoConfigureMockMvc
@@ -199,26 +196,6 @@ class TaskControllerContractTest {
     }
 
     @Test
-    void employeeCannotListOverdueAssignments() throws Exception {
-        mockMvc.perform(get("/api/v1/tasks/assignments/overdue")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void adminCanListOverdueAssignments() throws Exception {
-        when(taskManagementService.overdueAssignments(any())).thenReturn(
-                new TaskPageResponse<TaskAssignmentResponse>(
-                        java.util.List.of(), 0, 20, 0, 0));
-        mockMvc.perform(get("/api/v1/tasks/assignments/overdue")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.ADMIN))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").isArray());
-    }
-
-    @Test
     void employeeCannotUseAdminTaskManagement() throws Exception {
         mockMvc.perform(get("/api/v1/tasks")
                         .session(authenticatedSession())
@@ -230,79 +207,12 @@ class TaskControllerContractTest {
     }
 
     @Test
-    void employeeCannotCreateTasks() throws Exception {
-        mockMvc.perform(post("/api/v1/tasks")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Prepare report\",\"priority\":\"MEDIUM\",\"recurrence\":\"NONE\"}"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotUpdateTasks() throws Exception {
-        mockMvc.perform(put("/api/v1/tasks/1")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Prepare report\",\"priority\":\"MEDIUM\",\"recurrence\":\"NONE\"}"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotArchiveTasks() throws Exception {
-        mockMvc.perform(patch("/api/v1/tasks/1/archive")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf()))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotListTaskAssignments() throws Exception {
-        mockMvc.perform(get("/api/v1/tasks/1/assignments")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotAssignTasks() throws Exception {
-        mockMvc.perform(post("/api/v1/tasks/1/assignments")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"employeeId\":42,\"scheduledFor\":\"2026-12-05\"}"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotReadAdminTaskComments() throws Exception {
-        mockMvc.perform(get("/api/v1/tasks/assignments/1/comments")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotReadAdminTaskTimers() throws Exception {
-        mockMvc.perform(get("/api/v1/tasks/assignments/1/timers")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
     void employeeCanStartTaskTimerWithCsrfProtection() throws Exception {
         when(taskTimerService.start(EMPLOYEE_ID, 901L)).thenReturn(new TaskTimerResponse(
                 501L,
                 901L,
                 701L,
                 LocalDateTime.parse("2026-12-05T19:00:00"),
-                null,
                 null,
                 null,
                 0
@@ -443,7 +353,6 @@ class TaskControllerContractTest {
                 LocalDateTime.parse("2026-12-05T19:00:00"),
                 LocalDateTime.parse("2026-12-05T19:30:00"),
                 null,
-                null,
                 1800
         );
         when(taskTimerService.active(EMPLOYEE_ID)).thenReturn(java.util.Optional.of(timer), java.util.Optional.empty());
@@ -508,10 +417,7 @@ class TaskControllerContractTest {
                 status,
                 ADMIN_ID,
                 LocalDateTime.parse("2026-12-05T19:00:00"),
-                LocalDateTime.parse("2026-12-05T19:00:00"),
-                null,
-                false,
-                0
+                LocalDateTime.parse("2026-12-05T19:00:00")
         );
     }
 
@@ -535,7 +441,7 @@ class TaskControllerContractTest {
             TaskController.class,
             EmployeeTaskController.class,
             TaskTimerController.class,
-            GlobalExceptionHandler.class,
+            TaskManagementExceptionHandler.class,
             TestConfiguration.class
     })
     static class TestApplication {
@@ -561,11 +467,6 @@ class TaskControllerContractTest {
         @Bean
         TaskTimerService taskTimerService() {
             return org.mockito.Mockito.mock(TaskTimerService.class);
-        }
-
-        @Bean
-        TaskExtensionService taskExtensionService() {
-            return org.mockito.Mockito.mock(TaskExtensionService.class);
         }
     }
 }

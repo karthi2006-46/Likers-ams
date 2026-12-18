@@ -10,29 +10,13 @@ import {
   getAttendanceReviewSummary,
   getTeamAttendance,
   getTodayAttendance,
-  listAdminCorrections,
 } from './api/attendance'
 import { changePassword, currentUser, getCsrfToken, login, logout } from './api/auth'
 import { listEmployees } from './api/employees'
 import { listHolidays } from './api/holidays'
-import {
-  getUnreadNotificationCount,
-  listNotificationPreferences,
-  listNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
-  updateNotificationPreference,
-} from './api/notifications'
+import { listNotifications, markNotificationRead } from './api/notifications'
 import { listSchedules } from './api/schedules'
-import {
-  getActiveTaskTimer,
-  listAdminExtensionRequests,
-  listAssignmentTimers,
-  listMyExtensionRequests,
-  listMyTaskAssignments,
-  listOverdueTaskAssignments,
-  stopTaskTimer,
-} from './api/tasks'
+import { getActiveTaskTimer, listMyTaskAssignments, stopTaskTimer } from './api/tasks'
 
 vi.mock('./api/attendance', () => ({
   clockIn: vi.fn(),
@@ -42,7 +26,6 @@ vi.mock('./api/attendance', () => ({
   getAttendanceReviewSummary: vi.fn(),
   getTeamAttendance: vi.fn(),
   getTodayAttendance: vi.fn(),
-  listAdminCorrections: vi.fn(),
   startBreak: vi.fn(),
 }))
 
@@ -80,24 +63,15 @@ vi.mock('./api/holidays', () => ({
 
 vi.mock('./api/tasks', () => ({
   getActiveTaskTimer: vi.fn(),
-  listAdminExtensionRequests: vi.fn(),
-  listAssignmentTimers: vi.fn(),
-  listMyExtensionRequests: vi.fn(),
   listMyTaskAssignments: vi.fn(),
-  listOverdueTaskAssignments: vi.fn(),
-  requestTaskExtension: vi.fn(),
   startTaskTimer: vi.fn(),
   stopTaskTimer: vi.fn(),
   updateMyTaskStatus: vi.fn(),
 }))
 
 vi.mock('./api/notifications', () => ({
-  getUnreadNotificationCount: vi.fn(),
-  listNotificationPreferences: vi.fn(),
   listNotifications: vi.fn(),
-  markAllNotificationsRead: vi.fn(),
   markNotificationRead: vi.fn(),
-  updateNotificationPreference: vi.fn(),
 }))
 
 const unauthorized = { response: { status: 401 } }
@@ -160,15 +134,6 @@ describe('authentication flow', () => {
       totalElements: 0,
       totalPages: 0,
     })
-    vi.mocked(getUnreadNotificationCount).mockResolvedValue(0)
-    vi.mocked(listNotificationPreferences).mockResolvedValue([])
-    vi.mocked(markAllNotificationsRead).mockResolvedValue(0)
-    vi.mocked(updateNotificationPreference).mockResolvedValue({
-      category: 'TASK',
-      channel: 'EMAIL',
-      enabled: true,
-      critical: false,
-    })
     vi.mocked(markNotificationRead).mockResolvedValue({
       id: 1,
       category: 'LEAVE_SCHEDULED',
@@ -185,27 +150,6 @@ describe('authentication flow', () => {
       totalPages: 0,
     })
     vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
-    vi.mocked(listAdminCorrections).mockResolvedValue({
-      content: [],
-      page: 0,
-      size: 100,
-      totalElements: 0,
-      totalPages: 0,
-    })
-    vi.mocked(listAdminExtensionRequests).mockResolvedValue({
-      content: [],
-      page: 0,
-      size: 100,
-      totalElements: 0,
-      totalPages: 0,
-    })
-    vi.mocked(listOverdueTaskAssignments).mockResolvedValue({
-      content: [],
-      page: 0,
-      size: 20,
-      totalElements: 0,
-      totalPages: 0,
-    })
     vi.mocked(getTeamAttendance).mockResolvedValue({
       content: [],
       page: 0,
@@ -220,20 +164,6 @@ describe('authentication flow', () => {
       content: [],
       page: 0,
       size: 100,
-      totalElements: 0,
-      totalPages: 0,
-    })
-    vi.mocked(listMyExtensionRequests).mockResolvedValue({
-      content: [],
-      page: 0,
-      size: 50,
-      totalElements: 0,
-      totalPages: 0,
-    })
-    vi.mocked(listAssignmentTimers).mockResolvedValue({
-      content: [],
-      page: 0,
-      size: 20,
       totalElements: 0,
       totalPages: 0,
     })
@@ -266,7 +196,7 @@ describe('authentication flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Employee dashboard' })).toBeInTheDocument()
     expect(screen.getByText('Attendance has not started.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clock in' })).toBeInTheDocument()
     expect(clockIn).not.toHaveBeenCalled()
     expect(screen.queryByRole('link', { name: 'Employees' })).not.toBeInTheDocument()
     expect(login).toHaveBeenCalledWith({ loginId: 'employee-1', password: 'correct-password' })
@@ -281,7 +211,7 @@ describe('authentication flow', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
     expect(await screen.findByRole('heading', { name: 'Employee dashboard' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(screen.getByRole('button', { name: 'Clock in' }))
     await waitFor(() => expect(clockIn).toHaveBeenCalledOnce())
   })
 
@@ -300,15 +230,12 @@ describe('authentication flow', () => {
       startedAtUtc: '2026-12-05T05:00:00',
       endedAtUtc: null,
       endReason: null,
-      endReasonLabel: null,
       durationSeconds: 1800,
     })
     renderApp()
 
     await user.click(await screen.findByRole('link', { name: 'My tasks' }))
-    await user.click(
-      await screen.findByRole('button', { name: 'Stop active timer' }, { timeout: 5000 }),
-    )
+    await user.click(await screen.findByRole('button', { name: 'Stop active timer' }))
 
     expect(stopTaskTimer).toHaveBeenCalledWith(44)
   })
@@ -395,7 +322,8 @@ describe('authentication flow', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in to Likers AMS' })).toBeInTheDocument()
   })
 
-  it('clears the local session when sign-out discovers an expired server session', async () => {    const user = userEvent.setup()
+  it('clears the local session when sign-out discovers an expired server session', async () => {
+    const user = userEvent.setup()
     vi.mocked(currentUser).mockResolvedValue({
       loginId: 'employee-1',
       role: 'EMPLOYEE',
@@ -410,24 +338,6 @@ describe('authentication flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Sign in to Likers AMS' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Your session expired. Sign in again.')
-  })
-
-  it('keeps the user signed in when sign-out is blocked by an active break', async () => {
-    const user = userEvent.setup()
-    vi.mocked(currentUser).mockResolvedValue({
-      loginId: 'employee-1',
-      role: 'EMPLOYEE',
-      mustChangePassword: false,
-    })
-    vi.mocked(logout).mockRejectedValue({
-      response: { status: 409, data: { code: 'ATTENDANCE_CONFLICT' } },
-    })
-    renderApp()
-
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('End your break first')
-    expect(screen.queryByRole('heading', { name: 'Sign in to Likers AMS' })).not.toBeInTheDocument()
   })
 
   it('keeps password change available when the current password is rejected', async () => {

@@ -37,10 +37,6 @@ public class TaskAssignment {
     @Column(name = "scheduled_for", nullable = false)
     private LocalDate scheduledFor;
 
-    /** Extension-adjusted due date; falls back to the task's due date when null. */
-    @Column(name = "effective_due_on")
-    private LocalDate effectiveDueOn;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private TaskAssignmentStatus status;
@@ -89,14 +85,6 @@ public class TaskAssignment {
 
     public LocalDate getScheduledFor() {
         return scheduledFor;
-    }
-
-    public LocalDate getEffectiveDueOn() {
-        return effectiveDueOn;
-    }
-
-    public void setEffectiveDueOn(LocalDate effectiveDueOn) {
-        this.effectiveDueOn = effectiveDueOn;
     }
 
     public void setScheduledFor(LocalDate scheduledFor) {

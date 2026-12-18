@@ -1,7 +1,6 @@
 package com.likers.ams.auth;
 
 import com.likers.ams.security.AmsSecurityProperties;
-import com.likers.ams.notification.NotificationService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -19,7 +18,6 @@ public class AccountAuthenticationService {
     private final AuthEventRepository authEventRepository;
     private final PasswordEncoder passwordEncoder;
     private final AmsSecurityProperties securityProperties;
-    private final NotificationService notificationService;
     private final Clock clock;
 
     public AccountAuthenticationService(
@@ -27,14 +25,12 @@ public class AccountAuthenticationService {
             AuthEventRepository authEventRepository,
             PasswordEncoder passwordEncoder,
             AmsSecurityProperties securityProperties,
-            NotificationService notificationService,
             Clock clock
     ) {
         this.employeeAccountRepository = employeeAccountRepository;
         this.authEventRepository = authEventRepository;
         this.passwordEncoder = passwordEncoder;
         this.securityProperties = securityProperties;
-        this.notificationService = notificationService;
         this.clock = clock;
     }
 
@@ -90,25 +86,18 @@ public class AccountAuthenticationService {
             if (failedAttempts >= securityProperties.login().maxFailedAttempts()) {
                 LocalDateTime lockedUntil = now.plus(securityProperties.login().lockoutDuration());
                 account.setLockedUntilUtc(lockedUntil);
-                AuthEvent event = recordEvent(account.getId(), loginId, AuthEventType.ACCOUNT_LOCKED, now);
-                notificationService.notifyEmployee(
-                        account.getId(),
-                        "ACCOUNT",
-                        "Account locked",
-                        "Too many failed sign-ins. The account is locked until " + lockedUntil + " UTC.",
-                        "ACCOUNT_LOCKED:" + account.getId() + ":" + event.getId()
-                );
+                recordEvent(account.getId(), loginId, AuthEventType.ACCOUNT_LOCKED, now);
             }
         }
     }
 
-    private AuthEvent recordEvent(
+    private void recordEvent(
             Long employeeId,
             String attemptedLoginId,
             AuthEventType eventType,
             LocalDateTime occurredAtUtc
     ) {
-        return authEventRepository.save(new AuthEvent(employeeId, attemptedLoginId, eventType, occurredAtUtc));
+        authEventRepository.save(new AuthEvent(employeeId, attemptedLoginId, eventType, occurredAtUtc));
     }
 
     private BadCredentialsException invalidCredentials() {

@@ -16,20 +16,16 @@ function iconFor(category: string): LucideIcon {
 export function NotificationPanel({
   isError,
   isLoading,
-  isMarkingAll,
   isMarkingRead,
   items,
-  onMarkAllRead,
   onMarkRead,
   onRetry,
   unreadCount,
 }: {
   isError: boolean
   isLoading: boolean
-  isMarkingAll: boolean
   isMarkingRead: boolean
   items: NotificationItem[]
-  onMarkAllRead: () => void
   onMarkRead: (id: number) => void
   onRetry: () => void
   unreadCount: number
@@ -46,26 +42,13 @@ export function NotificationPanel({
             {unreadCount === 0 ? 'You are all caught up' : `${unreadCount} unread`}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {unreadCount > 0 && (
-            <button
-              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 transition hover:text-slate-800 disabled:opacity-50"
-              disabled={isMarkingAll}
-              onClick={onMarkAllRead}
-              type="button"
-            >
-              <Check aria-hidden="true" className="size-3.5" />
-              Mark all read
-            </button>
-          )}
-          <Link
-            className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
-            to="/notifications"
-          >
-            View all
-            <ArrowRight aria-hidden="true" className="size-3.5" />
-          </Link>
-        </div>
+        <Link
+          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+          to="/notifications"
+        >
+          View all
+          <ArrowRight aria-hidden="true" className="size-3.5" />
+        </Link>
       </div>
       <div className="max-h-[22rem] overflow-y-auto">
         {isLoading ? (

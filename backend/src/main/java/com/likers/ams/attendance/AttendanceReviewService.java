@@ -274,10 +274,14 @@ public class AttendanceReviewService {
             }
         }
 
-                // Recalculate and save attendance status; the original auto-close
-                // marker (if any) is preserved untouched.
+                // Recalculate and save attendance status, keeping original auto-closed marker if already auto-closed
                 var evaluation = attendanceManagementService.reevaluateAttendance(session, breaks, now);
                 session.setAttendanceDayStatus(evaluation.attendanceStatus().name());
+                if (evaluation.isAutoClosed() && session.getAutoClosedAtUtc() == null) {
+                    session.setAutoClosedAtUtc(now);
+                }
+                // If already auto-closed, preserve original autoClosedAtUtc timestamp
+                session.setAutoClosePolicyVersion(evaluation.policyVersion());
                 session.setReviewReason(evaluation.reviewReason());
 
         AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
@@ -289,14 +293,7 @@ public class AttendanceReviewService {
         correction.setBeforeValues(before);
         correction.setAfterValues(sessionSnapshot(saved));
         correction.setCorrectedAtUtc(now);
-        AttendanceCorrection savedCorrection = attendanceCorrectionRepository.save(correction);
-        notificationService.notifyEmployee(
-                saved.getEmployee().getId(),
-                "ATTENDANCE",
-                "Attendance changed",
-                "An admin changed your attendance for " + saved.getWorkday() + ". Reason: " + reason,
-                "ATTENDANCE_CHANGED:" + saved.getId() + ":" + savedCorrection.getId()
-        );
+        attendanceCorrectionRepository.save(correction);
         auditLogService.record(
                 actorId,
                 "ATTENDANCE_CORRECTED",

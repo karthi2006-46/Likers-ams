@@ -389,7 +389,7 @@ function MyTasks() {
 }
 
 function MyHours() {
-  const history = useQuery({ queryKey: ['attendance', 'history'], queryFn: () => getAttendanceHistory() })
+  const history = useQuery({ queryKey: ['attendance', 'history'], queryFn: getAttendanceHistory })
   const records = history.data?.content ?? []
   const totalWorked = records.reduce((sum, record) => sum + record.workedSeconds, 0)
   const totalBreak = records.reduce((sum, record) => sum + record.breakSeconds, 0)
@@ -412,7 +412,7 @@ function MyHours() {
 }
 
 function MyAttendance() {
-  const history = useQuery({ queryKey: ['attendance', 'history'], queryFn: () => getAttendanceHistory() })
+  const history = useQuery({ queryKey: ['attendance', 'history'], queryFn: getAttendanceHistory })
   return (
     <div>
       <PageHeading eyebrow="Your records" title="My attendance" description="One attendance session per scheduled workday." />
@@ -424,7 +424,7 @@ function MyAttendance() {
 }
 
 function AdminDashboard({ teamView }: { teamView: boolean }) {
-  const team = useQuery({ queryKey: ['attendance', 'team'], queryFn: () => getTeamAttendance() })
+  const team = useQuery({ queryKey: ['attendance', 'team'], queryFn: getTeamAttendance })
   const review = useQuery({ queryKey: ['attendance', 'review-summary'], queryFn: getAttendanceReviewSummary })
   return (
     <div>
@@ -613,5 +613,4 @@ function formatTimestamp(value: string, timezoneId: string): string {
     timeZone: timezoneId,
   }).format(date)
 }
-
 

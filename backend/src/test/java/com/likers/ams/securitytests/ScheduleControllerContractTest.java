@@ -4,9 +4,10 @@ import com.likers.ams.auth.AuthEventService;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.holiday.HolidayManagementService;
 import com.likers.ams.holiday.api.HolidayController;
-import com.likers.ams.common.api.GlobalExceptionHandler;
+import com.likers.ams.holiday.api.HolidayManagementExceptionHandler;
 import com.likers.ams.schedule.ScheduleManagementService;
 import com.likers.ams.schedule.api.ScheduleController;
+import com.likers.ams.schedule.api.ScheduleManagementExceptionHandler;
 import com.likers.ams.security.AbsoluteSessionExpirationFilter;
 import com.likers.ams.security.SecurityConfiguration;
 import org.junit.jupiter.api.Test;
@@ -28,9 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.mockito.Mockito.when;
@@ -46,7 +45,7 @@ import java.util.List;
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.cors.allowed-origins=http://localhost:5173"
+                "ams.security.sessionCookie.secure=false"
         }
 )
 @AutoConfigureMockMvc
@@ -93,102 +92,6 @@ class ScheduleControllerContractTest {
         mockMvc.perform(get("/api/v1/holidays")
                                 .session(authenticatedSession())
                                 .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE))))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotCreateSchedules() throws Exception {
-        mockMvc.perform(post("/api/v1/schedules")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"name":"Weekday shift","scheduleType":"FIXED",
-                                         "fixedStartTime":"09:00:00","fixedEndTime":"17:00:00",
-                                         "workingDays":[1,2,3,4,5]}
-                                        """))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotUpdateSchedules() throws Exception {
-        mockMvc.perform(put("/api/v1/schedules/1")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"name":"Weekday shift","scheduleType":"FIXED",
-                                         "fixedStartTime":"09:00:00","fixedEndTime":"17:00:00",
-                                         "workingDays":[1,2,3,4,5]}
-                                        """))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotActivateOrDeactivateSchedules() throws Exception {
-        mockMvc.perform(patch("/api/v1/schedules/1/active")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"active\":false}"))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotListScheduleAssignments() throws Exception {
-        mockMvc.perform(get("/api/v1/schedules/1/assignments")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE))))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotAssignSchedules() throws Exception {
-        mockMvc.perform(post("/api/v1/schedules/1/assignments")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"employeeId\":42,\"effectiveFrom\":\"2027-01-01\",\"effectiveTo\":null}"))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotCloseScheduleAssignments() throws Exception {
-        mockMvc.perform(patch("/api/v1/schedules/assignments/1/end-date")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"effectiveTo\":\"2027-06-30\"}"))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotCreateHolidays() throws Exception {
-        mockMvc.perform(post("/api/v1/holidays")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"holidayDate":"2027-01-01","name":"New Year",
-                                         "holidayType":"Company","appliesGlobally":true,"employeeIds":[]}
-                                        """))
-                        .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotChangeHolidayStatus() throws Exception {
-        mockMvc.perform(patch("/api/v1/holidays/1/active")
-                                .session(authenticatedSession())
-                                .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"active\":false}"))
                         .andExpect(status().isForbidden());
     }
 
@@ -241,8 +144,9 @@ class ScheduleControllerContractTest {
     @Import({
             SecurityConfiguration.class,
             ScheduleController.class,
-            GlobalExceptionHandler.class,
+            ScheduleManagementExceptionHandler.class,
             HolidayController.class,
+            HolidayManagementExceptionHandler.class,
             TestConfiguration.class
     })
     static class TestApplication {

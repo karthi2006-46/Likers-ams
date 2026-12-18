@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -80,23 +79,14 @@ public class TaskTimerService {
         if (task.isArchived()) {
             throw new TaskConflictException("An archived task cannot be timed.");
         }
+        if (!assignment.getScheduledFor().equals(session.getWorkday())) {
+            throw new TaskConflictException("Only a task assigned for the active attendance workday can be timed.");
+        }
         if (assignment.getStatus() == TaskAssignmentStatus.DONE
                 || assignment.getStatus() == TaskAssignmentStatus.CANCELLED
                 || assignment.getStatus() == TaskAssignmentStatus.BLOCKED
                 || assignment.getStatus() == TaskAssignmentStatus.ON_HOLD) {
             throw new TaskConflictException("This task assignment is not available for timing.");
-        }
-        // Policy 5.1: start only on/after the task start date and before the (possibly
-        // extended) due date has passed; resume on later days is allowed.
-        LocalDate workday = session.getWorkday();
-        if (task.getStartsOn() != null && workday.isBefore(task.getStartsOn())) {
-            throw new TaskConflictException("This task has not started yet.");
-        }
-        LocalDate due = assignment.getEffectiveDueOn() != null
-                ? assignment.getEffectiveDueOn()
-                : task.getDueOn();
-        if (due != null && workday.isAfter(due)) {
-            throw new TaskConflictException("This task is overdue. Request an extension first.");
         }
 
         LocalDateTime nowUtc = utcNow();
@@ -253,6 +243,9 @@ public class TaskTimerService {
     }
 
     private TaskTimerResponse toResponse(TaskTimer timer, Instant now) {
+        LocalDateTime throughUtc = timer.getEndedAtUtc() == null
+                ? LocalDateTime.ofInstant(now, ZoneOffset.UTC)
+                : timer.getEndedAtUtc();
         return new TaskTimerResponse(
                 timer.getId(),
                 timer.getTaskAssignment().getId(),
@@ -260,25 +253,8 @@ public class TaskTimerService {
                 timer.getStartedAtUtc(),
                 timer.getEndedAtUtc(),
                 timer.getEndReason(),
-                timer.getEndReason() == null ? null : timer.getEndReason().label(),
-                timerDuration(timer, now)
+                Math.max(0, Duration.between(timer.getStartedAtUtc(), throughUtc).toSeconds())
         );
-    }
-
-    /** Total time across all segments of one assignment (running segment included). */
-    @Transactional(readOnly = true)
-    public long totalWorkedSeconds(Long assignmentId) {
-        Instant now = clock.instant();
-        return taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignmentId).stream()
-                .mapToLong(timer -> timerDuration(timer, now))
-                .sum();
-    }
-
-    public long timerDuration(TaskTimer timer, Instant now) {
-        LocalDateTime throughUtc = timer.getEndedAtUtc() == null
-                ? LocalDateTime.ofInstant(now, ZoneOffset.UTC)
-                : timer.getEndedAtUtc();
-        return Math.max(0, Duration.between(timer.getStartedAtUtc(), throughUtc).toSeconds());
     }
 
     private Map<String, Object> assignmentSnapshot(TaskAssignment assignment) {

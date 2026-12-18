@@ -20,7 +20,6 @@ public record ScheduleDefinitionRequest(
         LocalTime allowedStartTime,
         LocalTime allowedEndTime,
         @Min(0) Integer gracePeriodMinutes,
-        @Min(0) Integer breakAllowanceMinutes,
         @NotEmpty Set<@NotNull @Min(1) @Max(7) Integer> workingDays
 ) {
 }

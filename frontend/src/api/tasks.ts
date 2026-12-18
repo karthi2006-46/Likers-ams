@@ -59,9 +59,6 @@ export interface TaskAssignment {
   assignedBy: number
   assignedAtUtc: string
   updatedAtUtc: string
-  effectiveDueOn: string | null
-  overdue: boolean
-  totalWorkedSeconds: number
 }
 
 export interface TaskAssignmentPage {
@@ -116,23 +113,12 @@ export interface TaskTimer {
   startedAtUtc: string
   endedAtUtc: string | null
   endReason: 'BREAK' | 'CLOCK_OUT' | 'MANUAL' | null
-  endReasonLabel: string | null
   durationSeconds: number
 }
 
 export async function listMyTaskAssignments(): Promise<TaskAssignmentPage> {
   const { data } = await apiClient.get<TaskAssignmentPage>('/employee/tasks/assignments', {
     params: { page: 0, size: 100, sort: 'scheduledFor,desc' },
-  })
-  return data
-}
-
-export async function listOverdueTaskAssignments(
-  page = 0,
-  size = 20,
-): Promise<TaskAssignmentPage> {
-  const { data } = await apiClient.get<TaskAssignmentPage>('/tasks/assignments/overdue', {
-    params: { page, size, sort: 'scheduledFor' },
   })
   return data
 }
@@ -160,81 +146,5 @@ export async function startTaskTimer(taskAssignmentId: number): Promise<TaskTime
 
 export async function stopTaskTimer(timerId: number): Promise<TaskTimer> {
   const { data } = await apiClient.post<TaskTimer>(`/task-timers/${timerId}/stop`)
-  return data
-}
-
-export interface TaskTimerPage {
-  content: TaskTimer[]
-  page: number
-  size: number
-  totalElements: number
-  totalPages: number
-}
-
-export async function listAssignmentTimers(assignmentId: number): Promise<TaskTimerPage> {
-  const { data } = await apiClient.get<TaskTimerPage>(
-    `/employee/tasks/assignments/${assignmentId}/timers`,
-    { params: { page: 0, size: 20, sort: 'startedAtUtc,desc' } },
-  )
-  return data
-}
-
-export type TaskExtensionStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
-
-export interface TaskExtension {
-  id: number
-  taskAssignmentId: number
-  employeeId: number
-  requestedDays: number
-  approvedDays: number | null
-  reason: string
-  status: TaskExtensionStatus
-  reviewerReason: string | null
-  requestedAtUtc: string
-  reviewedAtUtc: string | null
-  effectiveDueOn: string | null
-}
-
-export interface TaskExtensionPage {
-  content: TaskExtension[]
-  page: number
-  size: number
-  totalElements: number
-  totalPages: number
-}
-
-export async function requestTaskExtension(
-  assignmentId: number,
-  request: { requestedDays: number; reason: string },
-): Promise<TaskExtension> {
-  const { data } = await apiClient.post<TaskExtension>(
-    `/employee/tasks/assignments/${assignmentId}/extension-requests`,
-    request,
-  )
-  return data
-}
-
-export async function listMyExtensionRequests(): Promise<TaskExtensionPage> {
-  const { data } = await apiClient.get<TaskExtensionPage>('/employee/tasks/extension-requests', {
-    params: { page: 0, size: 50 },
-  })
-  return data
-}
-
-export async function listAdminExtensionRequests(page = 0, size = 100): Promise<TaskExtensionPage> {
-  const { data } = await apiClient.get<TaskExtensionPage>('/tasks/extension-requests', {
-    params: { page, size },
-  })
-  return data
-}
-
-export async function decideExtensionRequest(
-  requestId: number,
-  request: { decision: 'APPROVED' | 'REJECTED'; approvedDays?: number | null; reason: string },
-): Promise<TaskExtension> {
-  const { data } = await apiClient.post<TaskExtension>(
-    `/tasks/extension-requests/${requestId}/decision`,
-    request,
-  )
   return data
 }

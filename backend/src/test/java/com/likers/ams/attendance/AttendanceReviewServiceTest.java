@@ -84,6 +84,7 @@ class AttendanceReviewServiceTest {
         var evaluation = new AttendanceManagementService.AttendanceEvaluation(
                 AttendanceDayStatus.PRESENT,
                 false,
+                false,
                 null,
                 "1.1",
                 30600L,
@@ -113,8 +114,7 @@ class AttendanceReviewServiceTest {
                 .thenReturn(new AttendanceResponse(
                         SESSION_ID, EMPLOYEE_ID, LocalDate.parse("2026-12-05"),
                         CORRECTED_IN, CORRECTED_OUT, "Asia/Kolkata", AttendanceState.COMPLETED,
-                        30600, 0, List.of(), AttendanceDayType.WORKING_DAY, null,
-                        null, null, null, 0, false, false, null
+                        30600, 0, List.of()
                 ));
 
         AttendanceResponse response = service.correct(

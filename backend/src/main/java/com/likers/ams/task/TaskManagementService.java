@@ -35,9 +35,7 @@ public class TaskManagementService {
     private final TaskTimerRepository taskTimerRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final AuditLogService auditLogService;
-    private final com.likers.ams.notification.NotificationService notificationService;
     private final Clock clock;
-    private final String companyTimeZone;
 
     public TaskManagementService(
             TaskRepository taskRepository,
@@ -46,9 +44,7 @@ public class TaskManagementService {
             TaskTimerRepository taskTimerRepository,
             EmployeeAccountRepository employeeAccountRepository,
             AuditLogService auditLogService,
-            com.likers.ams.notification.NotificationService notificationService,
-            Clock clock,
-            @org.springframework.beans.factory.annotation.Value("${ams.company-time-zone:}") String companyTimeZone
+            Clock clock
     ) {
         this.taskRepository = taskRepository;
         this.taskAssignmentRepository = taskAssignmentRepository;
@@ -56,9 +52,7 @@ public class TaskManagementService {
         this.taskTimerRepository = taskTimerRepository;
         this.employeeAccountRepository = employeeAccountRepository;
         this.auditLogService = auditLogService;
-        this.notificationService = notificationService;
         this.clock = clock;
-        this.companyTimeZone = companyTimeZone;
     }
 
     @Transactional(readOnly = true)
@@ -197,15 +191,6 @@ public class TaskManagementService {
         );
     }
 
-    @Transactional(readOnly = true)
-    public TaskPageResponse<TaskAssignmentResponse> overdueAssignments(Pageable pageable) {
-        java.time.LocalDate today = java.time.LocalDate.ofInstant(
-                clock.instant(), java.time.ZoneId.of(companyTimeZone));
-        return TaskPageResponse.from(
-                taskAssignmentRepository.findOverdue(today, pageable).map(this::toAssignmentResponse)
-        );
-    }
-
     @Transactional
     public TaskAssignmentResponse changeStatus(
             Long assignmentId,
@@ -240,21 +225,6 @@ public class TaskManagementService {
                 before,
                 assignmentSnapshot(saved)
         );
-        if (status == TaskAssignmentStatus.DONE) {
-            for (EmployeeAccount admin : employeeAccountRepository
-                    .findByRoleAndActiveTrue(EmployeeRole.ADMIN,
-                            org.springframework.data.domain.PageRequest.of(0, 100))
-                    .getContent()) {
-                notificationService.notifyEmployee(
-                        admin.getId(),
-                        "TASK",
-                        "Task completed",
-                        saved.getEmployee().getFirstName() + " " + saved.getEmployee().getLastName()
-                                + " completed \"" + saved.getTaskTitleSnapshot() + "\".",
-                        "TASK_COMPLETED:" + saved.getId()
-                );
-            }
-        }
         return toAssignmentResponse(saved);
     }
 
@@ -330,7 +300,6 @@ public class TaskManagementService {
                 timer.getStartedAtUtc(),
                 timer.getEndedAtUtc(),
                 timer.getEndReason(),
-                timer.getEndReason() == null ? null : timer.getEndReason().label(),
                 timerDuration(timer, clock.instant())
         )));
     }
@@ -423,19 +392,6 @@ public class TaskManagementService {
     private TaskAssignmentResponse toAssignmentResponse(TaskAssignment assignment) {
         Task task = assignment.getTask();
         EmployeeAccount employee = assignment.getEmployee();
-        java.time.LocalDate effectiveDue = assignment.getEffectiveDueOn() != null
-                ? assignment.getEffectiveDueOn()
-                : task.getDueOn();
-        java.time.LocalDate today = java.time.LocalDate.ofInstant(
-                clock.instant(), java.time.ZoneId.of(companyTimeZone));
-        boolean overdue = effectiveDue != null
-                && today.isAfter(effectiveDue)
-                && assignment.getStatus() != TaskAssignmentStatus.DONE
-                && assignment.getStatus() != TaskAssignmentStatus.CANCELLED;
-        long totalWorkedSeconds = taskTimerRepository
-                .findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignment.getId()).stream()
-                .mapToLong(timer -> timerDuration(timer, clock.instant()))
-                .sum();
         return new TaskAssignmentResponse(
                 assignment.getId(),
                 task.getId(),
@@ -450,10 +406,7 @@ public class TaskManagementService {
                 assignment.getStatus(),
                 assignment.getAssignedBy().getId(),
                 assignment.getAssignedAtUtc(),
-                assignment.getUpdatedAtUtc(),
-                effectiveDue,
-                overdue,
-                totalWorkedSeconds
+                assignment.getUpdatedAtUtc()
         );
     }
 

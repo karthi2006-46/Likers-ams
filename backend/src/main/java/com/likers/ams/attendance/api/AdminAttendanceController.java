@@ -1,12 +1,8 @@
 package com.likers.ams.attendance.api;
 
 import com.likers.ams.attendance.AttendanceManagementService;
-import com.likers.ams.attendance.AttendanceCorrectionRequestService;
 import com.likers.ams.attendance.AttendanceReviewService;
 import com.likers.ams.attendance.AttendanceResponse;
-import com.likers.ams.attendance.api.CorrectionDecisionRequest;
-import com.likers.ams.attendance.api.CorrectionRequestPageResponse;
-import com.likers.ams.attendance.api.CorrectionRequestResponse;
 import com.likers.ams.auth.AccountPrincipal;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
@@ -36,16 +32,13 @@ public class AdminAttendanceController {
 
     private final AttendanceManagementService attendanceManagementService;
     private final AttendanceReviewService attendanceReviewService;
-    private final AttendanceCorrectionRequestService correctionRequestService;
 
     public AdminAttendanceController(
             AttendanceManagementService attendanceManagementService,
-            AttendanceReviewService attendanceReviewService,
-            AttendanceCorrectionRequestService correctionRequestService
+            AttendanceReviewService attendanceReviewService
     ) {
         this.attendanceManagementService = attendanceManagementService;
         this.attendanceReviewService = attendanceReviewService;
-        this.correctionRequestService = correctionRequestService;
     }
 
     @GetMapping("/team-state")
@@ -106,26 +99,5 @@ public class AdminAttendanceController {
             @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
     ) {
         return attendanceReviewService.correct(sessionId, request, actor.getEmployeeId());
-    }
-
-    @GetMapping("/corrections")
-    public CorrectionRequestPageResponse correctionRequests(
-            @PageableDefault(size = 20) Pageable pageable
-    ) {
-        Pageable bounded = PageRequest.of(
-                pageable.getPageNumber(),
-                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
-                Sort.by(Sort.Direction.DESC, "requestedAtUtc")
-        );
-        return CorrectionRequestPageResponse.from(correctionRequestService.adminList(bounded));
-    }
-
-    @PostMapping("/corrections/{requestId}/decision")
-    public CorrectionRequestResponse decideCorrection(
-            @PathVariable Long requestId,
-            @Valid @RequestBody CorrectionDecisionRequest request,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
-    ) {
-        return correctionRequestService.decide(actor.getEmployeeId(), requestId, request);
     }
 }

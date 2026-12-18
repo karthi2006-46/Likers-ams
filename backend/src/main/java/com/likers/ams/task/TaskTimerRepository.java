@@ -28,6 +28,4 @@ public interface TaskTimerRepository extends JpaRepository<TaskTimer, Long> {
     boolean existsByTaskAssignment_Task_IdAndEndedAtUtcIsNull(Long taskId);
 
     boolean existsByTaskAssignment_IdAndEndedAtUtcIsNull(Long assignmentId);
-
-    java.util.List<TaskTimer> findByTaskAssignment_IdOrderByStartedAtUtcAsc(Long assignmentId);
 }

@@ -20,9 +20,6 @@ public record TaskAssignmentResponse(
         TaskAssignmentStatus status,
         Long assignedBy,
         LocalDateTime assignedAtUtc,
-        LocalDateTime updatedAtUtc,
-        LocalDate effectiveDueOn,
-        boolean overdue,
-        long totalWorkedSeconds
+        LocalDateTime updatedAtUtc
 ) {
 }

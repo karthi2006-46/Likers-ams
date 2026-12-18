@@ -18,11 +18,4 @@ public interface AttendanceBreakRepository extends JpaRepository<AttendanceBreak
     List<AttendanceBreak> findByAttendanceSession_IdOrderByStartedAtUtcAsc(Long attendanceSessionId);
 
     List<AttendanceBreak> findByAttendanceSession_IdInOrderByStartedAtUtcAsc(Collection<Long> attendanceSessionIds);
-
-    List<AttendanceBreak> findByEndedAtUtcIsNull();
-
-    List<AttendanceBreak> findByAttendanceSession_Employee_IdAndAttendanceSession_WorkdayOrderByStartedAtUtcAsc(
-            Long employeeId,
-            java.time.LocalDate workday
-    );
 }

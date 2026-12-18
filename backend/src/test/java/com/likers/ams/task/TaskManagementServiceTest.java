@@ -61,8 +61,6 @@ class TaskManagementServiceTest {
     private EmployeeAccountRepository employeeAccountRepository;
     @Mock
     private AuditLogService auditLogService;
-    @Mock
-    private com.likers.ams.notification.NotificationService notificationService;
 
     private EmployeeAccount admin;
     private EmployeeAccount employee;
@@ -79,9 +77,7 @@ class TaskManagementServiceTest {
                 taskTimerRepository,
                 employeeAccountRepository,
                 auditLogService,
-                notificationService,
-                CLOCK,
-                "Asia/Kolkata"
+                CLOCK
         );
     }
 

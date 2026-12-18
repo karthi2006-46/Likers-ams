@@ -1,11 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle,
   CheckCircle2,
   CheckSquare,
   CircleDot,
   Clock3,
-  History,
   ListChecks,
   Play,
   Square,
@@ -15,31 +13,24 @@ import { useMemo, useState } from 'react'
 import { getTodayAttendance } from '../../api/attendance'
 import {
   getActiveTaskTimer,
-  listAssignmentTimers,
-  listMyExtensionRequests,
   listMyTaskAssignments,
-  requestTaskExtension,
   startTaskTimer,
   stopTaskTimer,
   updateMyTaskStatus,
   type TaskAssignment,
   type TaskAssignmentStatus,
 } from '../../api/tasks'
-import { Badge, StatusBadge } from '../../components/ui/Badge'
+import { StatusBadge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { DashboardStatCard } from '../../components/ui/DashboardStatCard'
 import { DataTable } from '../../components/ui/DataTable'
 import { FilterDropdown } from '../../components/ui/FilterDropdown'
-import { TextInput, TextareaField } from '../../components/ui/Form'
-import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { SearchInput } from '../../components/ui/SearchInput'
 import { ErrorState, PageLoading } from '../../components/ui/States'
 import { useToast } from '../../components/ui/Toast'
-import { responseMessage } from '../../lib/errors'
-import { formatDuration, formatShortDate, formatTimestamp } from '../../lib/format'
-import { useLiveSeconds } from '../../lib/serverTime'
+import { formatDuration, formatShortDate } from '../../lib/format'
 
 const statuses: TaskAssignmentStatus[] = [
   'TODO',
@@ -62,7 +53,6 @@ const statusLabels: Record<TaskAssignmentStatus, string> = {
 const statusOptions = [
   { label: 'All tasks', value: 'ALL' },
   { label: 'Open', value: 'OPEN' },
-  { label: 'Overdue', value: 'OVERDUE' },
   ...statuses.map((status) => ({ label: statusLabels[status], value: status })),
 ]
 
@@ -71,10 +61,6 @@ export default function MyTasks() {
   const { toast } = useToast()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
-  const [extensionTask, setExtensionTask] = useState<TaskAssignment | null>(null)
-  const [extensionDays, setExtensionDays] = useState('1')
-  const [extensionReason, setExtensionReason] = useState('')
-  const [timersTask, setTimersTask] = useState<TaskAssignment | null>(null)
 
   const attendance = useQuery({
     queryKey: ['attendance', 'today'],
@@ -88,18 +74,6 @@ export default function MyTasks() {
     queryKey: ['task-timer', 'active'],
     queryFn: getActiveTaskTimer,
   })
-  const extensions = useQuery({
-    queryKey: ['tasks', 'extensions'],
-    queryFn: listMyExtensionRequests,
-  })
-  const timers = useQuery({
-    queryKey: ['tasks', 'timers', timersTask?.id],
-    queryFn: () => listAssignmentTimers(timersTask!.id),
-    enabled: timersTask != null,
-  })
-
-  const liveTimerSeconds = useLiveSeconds(timer.data?.durationSeconds ?? 0, timer.data != null)
-  const timezone = attendance.data?.timezoneId
 
   const statusChange = useMutation({
     mutationFn: ({ id, status }: { id: number; status: TaskAssignmentStatus }) =>
@@ -112,10 +86,10 @@ export default function MyTasks() {
         tone: 'success',
       })
     },
-    onError: (error: unknown) => {
+    onError: () => {
       toast({
         title: 'Status could not be updated',
-        description: responseMessage(error, 'Refresh the task list and try again.'),
+        description: 'Refresh the task list and try again.',
         tone: 'error',
       })
     },
@@ -131,55 +105,25 @@ export default function MyTasks() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['task-timer', 'active'] }),
         queryClient.invalidateQueries({ queryKey: ['tasks', 'mine'] }),
-        queryClient.invalidateQueries({ queryKey: ['tasks', 'timers'] }),
       ])
       toast({
         title: result.endedAtUtc ? 'Timer stopped' : 'Timer started',
         description: result.endedAtUtc
-          ? `Recorded time saved${result.endReasonLabel ? ` · ${result.endReasonLabel}` : ''}.`
+          ? 'Recorded time has been saved against the assignment.'
           : 'Time is now tracked for the selected assignment.',
         tone: 'success',
       })
     },
-    onError: (error: unknown) => {
+    onError: () => {
       toast({
         title: 'Timer action failed',
-        description: responseMessage(
-          error,
-          'You can only track a timer while working, with no other timer active.',
-        ),
+        description: 'You can only track a timer while working, with no other timer active.',
         tone: 'error',
       })
     },
   })
 
-  const extensionRequest = useMutation({
-    mutationFn: () =>
-      requestTaskExtension(extensionTask!.id, {
-        requestedDays: Number(extensionDays),
-        reason: extensionReason,
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['tasks', 'extensions'] })
-      setExtensionTask(null)
-      setExtensionReason('')
-      setExtensionDays('1')
-      toast({
-        title: 'Extension requested',
-        description: 'An administrator will review the request.',
-        tone: 'success',
-      })
-    },
-    onError: (error: unknown) => {
-      toast({
-        title: 'Extension could not be requested',
-        description: responseMessage(error, 'Only an overdue assignment can be extended.'),
-        tone: 'error',
-      })
-    },
-  })
-
-  const records = useMemo(() => tasks.data?.content ?? [], [tasks.data])
+  const records = tasks.data?.content ?? []
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
     return records.filter((task) => {
@@ -189,9 +133,7 @@ export default function MyTasks() {
           ? true
           : statusFilter === 'OPEN'
             ? open
-            : statusFilter === 'OVERDUE'
-              ? task.overdue
-              : task.status === statusFilter
+            : task.status === statusFilter
       const matchesSearch =
         !needle ||
         `${task.taskTitleSnapshot} ${task.projectName ?? ''}`.toLowerCase().includes(needle)
@@ -223,7 +165,6 @@ export default function MyTasks() {
   const open = records.filter((task) => task.status !== 'DONE' && task.status !== 'CANCELLED')
   const inProgress = records.filter((task) => task.status === 'IN_PROGRESS')
   const done = records.filter((task) => task.status === 'DONE')
-  const overdue = records.filter((task) => task.overdue)
   const canStartTimer = attendance.data?.state === 'WORKING' && !timer.data
 
   return (
@@ -231,12 +172,16 @@ export default function MyTasks() {
       <PageHeader
         actions={
           timer.data ? (
-            <Button icon={Square} onClick={() => timerChange.mutate({})} variant="secondary">
+            <Button
+              icon={Square}
+              onClick={() => timerChange.mutate({})}
+              variant="secondary"
+            >
               Stop active timer
             </Button>
           ) : undefined
         }
-        description="Work assigned to you, with status changes, timers and extension requests recorded against the same attendance session."
+        description="Work assigned to you, with status changes and timers recorded against the same attendance session."
         eyebrow="My work"
         meta={
           <>
@@ -245,12 +190,6 @@ export default function MyTasks() {
               label={`Attendance · ${(attendance.data?.state ?? 'NOT_STARTED').replaceAll('_', ' ').toLowerCase()}`}
             />
             {timer.data && <StatusBadge status="IN_PROGRESS" label="Timer running" />}
-            {overdue.length > 0 && (
-              <Badge tone="danger">
-                <AlertTriangle aria-hidden="true" className="size-3.5" />
-                {overdue.length} overdue
-              </Badge>
-            )}
           </>
         }
         title="My tasks"
@@ -270,9 +209,13 @@ export default function MyTasks() {
               <p className="mt-0.5 text-[13px] text-muted">
                 Assignment #{timer.data.taskAssignmentId} ·{' '}
                 <span className="font-semibold text-brand-700 tabular">
-                  {formatDuration(liveTimerSeconds)}
+                  {formatDuration(timer.data.durationSeconds)}
                 </span>{' '}
-                tracked · started {formatTimestamp(timer.data.startedAtUtc, timezone)}
+                tracked · started{' '}
+                {new Intl.DateTimeFormat(undefined, {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                }).format(new Date(`${timer.data.startedAtUtc}Z`))}
               </p>
             </div>
           </div>
@@ -309,11 +252,15 @@ export default function MyTasks() {
           value={String(done.length)}
         />
         <DashboardStatCard
-          detail={overdue.length > 0 ? 'Past the effective due date' : 'Nothing past due'}
-          icon={AlertTriangle}
-          label="Overdue"
-          tone={overdue.length > 0 ? 'danger' : 'neutral'}
-          value={String(overdue.length)}
+          detail={
+            attendance.data?.state === 'WORKING'
+              ? 'Attendance is running — timers available'
+              : 'Clock in to enable task timers'
+          }
+          icon={Clock3}
+          label="Timer availability"
+          tone={attendance.data?.state === 'WORKING' ? 'success' : 'neutral'}
+          value={attendance.data?.state === 'WORKING' ? 'Ready' : 'Paused'}
         />
       </section>
 
@@ -347,13 +294,10 @@ export default function MyTasks() {
                 header: 'Task',
                 cell: (task: TaskAssignment) => (
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-[13px] font-semibold text-ink">{task.taskTitleSnapshot}</p>
-                      {task.overdue && <Badge tone="danger">Overdue</Badge>}
-                    </div>
+                    <p className="text-[13px] font-semibold text-ink">{task.taskTitleSnapshot}</p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
-                      {task.projectName ?? 'No project'} · scheduled {formatShortDate(task.scheduledFor)}
-                      {task.effectiveDueOn ? ` · due ${formatShortDate(task.effectiveDueOn)}` : ''}
+                      {task.projectName ?? 'No project'} · scheduled{' '}
+                      {formatShortDate(task.scheduledFor)}
                     </p>
                     {task.description && (
                       <p className="mt-1 line-clamp-2 max-w-md text-[11px] leading-4 text-slate-500">
@@ -398,23 +342,6 @@ export default function MyTasks() {
                 ),
               },
               {
-                id: 'time',
-                header: 'Tracked',
-                cell: (task: TaskAssignment) => (
-                  <div className="text-[12px] text-slate-600">
-                    <p className="font-semibold tabular">{formatDuration(task.totalWorkedSeconds)}</p>
-                    <button
-                      className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:text-brand-700"
-                      onClick={() => setTimersTask(task)}
-                      type="button"
-                    >
-                      <History aria-hidden="true" className="size-3" />
-                      Timers
-                    </button>
-                  </div>
-                ),
-              },
-              {
                 id: 'timer',
                 header: 'Timer',
                 cell: (task: TaskAssignment) =>
@@ -431,39 +358,9 @@ export default function MyTasks() {
                       size="sm"
                       variant="secondary"
                     >
-                      Start
+                      Start timer
                     </Button>
                   ),
-              },
-              {
-                id: 'actions',
-                header: <span className="sr-only">Actions</span>,
-                className: 'text-right',
-                headerClassName: 'text-right',
-                cell: (task: TaskAssignment) => (
-                  <div className="flex justify-end gap-1">
-                    {task.status !== 'DONE' && task.status !== 'CANCELLED' && (
-                      <Button
-                        icon={CheckCircle2}
-                        onClick={() => statusChange.mutate({ id: task.id, status: 'DONE' })}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        Completed
-                      </Button>
-                    )}
-                    {task.overdue && (
-                      <Button
-                        icon={AlertTriangle}
-                        onClick={() => setExtensionTask(task)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        Request extension
-                      </Button>
-                    )}
-                  </div>
-                ),
               },
             ]}
             data={filtered}
@@ -475,156 +372,14 @@ export default function MyTasks() {
             emptyIcon={CheckSquare}
             emptyTitle={records.length === 0 ? 'No task assignments' : 'No matching tasks'}
             getRowKey={(task) => task.id}
-            minWidthClassName="min-w-[1080px]"
+            minWidthClassName="min-w-[900px]"
           />
           <p className="text-xs leading-5 text-slate-500">
-            Start a task timer only while you are signed in and working. One timer can run at a
-            time; breaks and sign-out stop it automatically.
+            Start a task timer only while you are clocked in and working. One timer can run at a
+            time; breaks and clock-out stop it automatically.
           </p>
         </CardBody>
       </Card>
-
-      <Card className="mt-5">
-        <CardHeader
-          description="Requested due-date extensions and their outcome."
-          icon={Clock3}
-          title="My extension requests"
-        />
-        <CardBody>
-          {extensions.isPending ? (
-            <p className="py-4 text-center text-sm text-muted" role="status">
-              Loading extension requests…
-            </p>
-          ) : extensions.isError ? (
-            <ErrorState
-              description="Extension requests could not be loaded."
-              onRetry={() => void extensions.refetch()}
-              title="Extensions unavailable"
-            />
-          ) : (extensions.data?.content.length ?? 0) === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-muted">
-              No extension requests yet. Overdue tasks can request one.
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-              {extensions.data?.content.map((extension) => (
-                <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" key={extension.id}>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-[13px] font-semibold text-ink">
-                        Assignment #{extension.taskAssignmentId}
-                      </p>
-                      <StatusBadge status={extension.status} />
-                      <span className="text-[11px] text-slate-500">
-                        {extension.requestedDays} day{extension.requestedDays === 1 ? '' : 's'} requested
-                        {extension.approvedDays != null ? ` · ${extension.approvedDays} approved` : ''}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[12px] text-slate-600">{extension.reason}</p>
-                    {extension.reviewerReason && (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Reviewer: {extension.reviewerReason}
-                      </p>
-                    )}
-                  </div>
-                  {extension.effectiveDueOn && (
-                    <span className="text-[11px] font-medium text-slate-500">
-                      Due {formatShortDate(extension.effectiveDueOn)}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardBody>
-      </Card>
-
-      <Modal
-        footer={
-          <>
-            <Button onClick={() => setExtensionTask(null)} variant="secondary">
-              Close
-            </Button>
-            <Button
-              disabled={!extensionReason.trim() || Number(extensionDays) < 1}
-              isLoading={extensionRequest.isPending}
-              onClick={() => extensionRequest.mutate()}
-              variant="primary"
-            >
-              Send request
-            </Button>
-          </>
-        }
-        onClose={() => setExtensionTask(null)}
-        open={extensionTask !== null}
-        size="sm"
-        title="Request a due-date extension"
-      >
-        <div className="space-y-4">
-          <p className="text-[13px] leading-5 text-slate-600">
-            {extensionTask?.taskTitleSnapshot} · currently due{' '}
-            {extensionTask?.effectiveDueOn ? formatShortDate(extensionTask.effectiveDueOn) : 'not set'}.
-          </p>
-          <TextInput
-            id="extension-days"
-            label="Extra days"
-            min={1}
-            onChange={(event) => setExtensionDays(event.target.value)}
-            type="number"
-            value={extensionDays}
-          />
-          <TextareaField
-            id="extension-reason"
-            label="Reason"
-            onChange={(event) => setExtensionReason(event.target.value)}
-            required
-            value={extensionReason}
-          />
-        </div>
-      </Modal>
-
-      <Modal
-        onClose={() => setTimersTask(null)}
-        open={timersTask !== null}
-        size="md"
-        title="Task timer history"
-      >
-        {timers.isPending ? (
-          <p className="py-4 text-center text-sm text-muted" role="status">
-            Loading timers…
-          </p>
-        ) : timers.isError ? (
-          <ErrorState
-            description="Timers could not be loaded."
-            onRetry={() => void timers.refetch()}
-            title="Timers unavailable"
-          />
-        ) : (timers.data?.content.length ?? 0) === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-muted">
-            No timers recorded for this task.
-          </p>
-        ) : (
-          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-            {timers.data?.content.map((item) => (
-              <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" key={item.id}>
-                <div>
-                  <p className="text-[13px] font-semibold text-ink tabular">
-                    {formatDuration(item.durationSeconds)}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {formatTimestamp(item.startedAtUtc, timezone)} –{' '}
-                    {item.endedAtUtc ? formatTimestamp(item.endedAtUtc, timezone) : 'running'}
-                  </p>
-                </div>
-                <span className="text-[11px] font-medium text-slate-500">
-                  {item.endReasonLabel ?? (item.endReason ? item.endReason.replaceAll('_', ' ').toLowerCase() : '')}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Modal>
     </div>
   )
 }
-

@@ -1,14 +1,7 @@
 package com.likers.ams.auth.api;
 
-import com.likers.ams.attendance.AttendanceManagementService;
-import com.likers.ams.attendance.SignInHook;
 import com.likers.ams.auth.AccountPrincipal;
-import com.likers.ams.auth.AuthEventService;
-import com.likers.ams.auth.AuthEventType;
-import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.auth.PasswordChangeService;
-import com.likers.ams.common.api.ApiError;
-import com.likers.ams.common.api.TraceIdFilter;
 import com.likers.ams.security.AbsoluteSessionExpirationFilter;
 import com.likers.ams.security.SessionLifecycleListener;
 import jakarta.validation.Valid;
@@ -17,7 +10,6 @@ import jakarta.validation.constraints.Size;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
@@ -47,9 +39,6 @@ public class AuthController {
     private final SessionAuthenticationStrategy sessionAuthenticationStrategy;
     private final SecurityContextRepository securityContextRepository;
     private final PasswordChangeService passwordChangeService;
-    private final AuthEventService authEventService;
-    private final AttendanceManagementService attendanceManagementService;
-    private final SignInHook signInHook;
     private final Clock clock;
 
     public AuthController(
@@ -57,18 +46,12 @@ public class AuthController {
             SessionAuthenticationStrategy sessionAuthenticationStrategy,
             SecurityContextRepository securityContextRepository,
             PasswordChangeService passwordChangeService,
-            AuthEventService authEventService,
-            AttendanceManagementService attendanceManagementService,
-            SignInHook signInHook,
             Clock clock
     ) {
         this.authenticationManager = authenticationManager;
         this.sessionAuthenticationStrategy = sessionAuthenticationStrategy;
         this.securityContextRepository = securityContextRepository;
         this.passwordChangeService = passwordChangeService;
-        this.authEventService = authEventService;
-        this.attendanceManagementService = attendanceManagementService;
-        this.signInHook = signInHook;
         this.clock = clock;
     }
 
@@ -91,9 +74,8 @@ public class AuthController {
             );
         } catch (AuthenticationException exception) {
             SecurityContextHolder.clearContext();
-            String traceId = (String) servletRequest.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(ApiError.of("INVALID_CREDENTIALS", "Invalid login ID or password.", traceId));
+                    .body(new AuthError("INVALID_CREDENTIALS", "Invalid login ID or password."));
         }
 
         sessionAuthenticationStrategy.onAuthentication(authentication, servletRequest, servletResponse);
@@ -106,51 +88,15 @@ public class AuthController {
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, servletRequest, servletResponse);
 
-        if (authentication.getPrincipal() instanceof AccountPrincipal principal
-                && !principal.mustChangePassword()) {
-            signInHook.onSignIn(principal.getEmployeeId());
-        }
-
         return ResponseEntity.ok(AuthenticatedUserResponse.from(authentication));
     }
 
-    /**
-     * Sign out (Policy 4.1: sign-out = clock-out). The attendance session is
-     * closed before the HTTP session is invalidated, so a rejection (for
-     * example an active break) keeps the user signed in.
-     */
-    @PostMapping("/logout")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Void> logout(
-            Authentication authentication,
-            HttpServletRequest servletRequest
-    ) {
-        if (authentication != null && authentication.getPrincipal() instanceof AccountPrincipal principal) {
-            if (principal.getRole() == EmployeeRole.EMPLOYEE) {
-                attendanceManagementService.signOut(principal.getEmployeeId());
-            }
-            authEventService.record(
-                    principal.getEmployeeId(),
-                    principal.getUsername(),
-                    AuthEventType.LOGOUT
-            );
-        }
-        if (servletRequest.getSession(false) != null) {
-            servletRequest.getSession(false).setAttribute(SessionLifecycleListener.END_REASON_ATTRIBUTE, true);
-            servletRequest.getSession(false).invalidate();
-        }
-        SecurityContextHolder.clearContext();
-        return ResponseEntity.noContent().build();
-    }
-
     @GetMapping("/me")
-    @PreAuthorize("isAuthenticated()")
     public AuthenticatedUserResponse me(Authentication authentication) {
         return AuthenticatedUserResponse.from(authentication);
     }
 
     @PostMapping("/password/change")
-    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> changePassword(
             @Valid @RequestBody PasswordChangeRequest request,
             Authentication authentication,
@@ -188,6 +134,9 @@ public class AuthController {
     }
 
     public record CsrfTokenResponse(String token) {
+    }
+
+    public record AuthError(String code, String message) {
     }
 
     public record AuthenticatedUserResponse(

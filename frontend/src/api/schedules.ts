@@ -12,7 +12,6 @@ export interface ScheduleRecord {
   allowedStartTime: string | null
   allowedEndTime: string | null
   gracePeriodMinutes: number | null
-  breakAllowanceMinutes?: number | null
   workingDays: number[]
   active: boolean
   createdAtUtc: string
@@ -36,7 +35,6 @@ export interface ScheduleDefinition {
   allowedStartTime: string | null
   allowedEndTime: string | null
   gracePeriodMinutes: number | null
-  breakAllowanceMinutes: number | null
   workingDays: number[]
 }
 

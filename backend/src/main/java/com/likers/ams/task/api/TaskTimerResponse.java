@@ -11,7 +11,6 @@ public record TaskTimerResponse(
         LocalDateTime startedAtUtc,
         LocalDateTime endedAtUtc,
         TaskTimerEndReason endReason,
-        String endReasonLabel,
         long durationSeconds
 ) {
 }

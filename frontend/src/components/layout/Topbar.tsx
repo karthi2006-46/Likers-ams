@@ -3,9 +3,7 @@ import { Bell, Menu, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
-  getUnreadNotificationCount,
   listNotifications,
-  markAllNotificationsRead,
   markNotificationRead,
 } from '../../api/notifications'
 import type { AuthenticatedUser } from '../../api/auth'
@@ -37,34 +35,16 @@ export function Topbar({
     queryKey: ['notifications'],
     queryFn: listNotifications,
   })
-  const unread = useQuery({
-    queryKey: ['notifications', 'unread'],
-    queryFn: getUnreadNotificationCount,
-  })
 
   const markRead = useMutation({
     mutationFn: markNotificationRead,
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-        queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] }),
-      ])
-    },
-  })
-  const markAll = useMutation({
-    mutationFn: markAllNotificationsRead,
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-        queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] }),
-      ])
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
     },
   })
 
   const unreadCount =
-    unread.data ??
-    notifications.data?.content.filter((item) => item.readAtUtc === null).length ??
-    0
+    notifications.data?.content.filter((item) => item.readAtUtc === null).length ?? 0
 
   useEffect(() => {
     setNotificationsOpen(false)
@@ -164,10 +144,8 @@ export function Topbar({
                   <NotificationPanel
                     isError={notifications.isError}
                     isLoading={notifications.isPending}
-                    isMarkingAll={markAll.isPending}
                     isMarkingRead={markRead.isPending}
                     items={notifications.data?.content ?? []}
-                    onMarkAllRead={() => markAll.mutate()}
                     onMarkRead={(id) => markRead.mutate(id)}
                     onRetry={() => void notifications.refetch()}
                     unreadCount={unreadCount}
