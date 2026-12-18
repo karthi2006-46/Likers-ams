@@ -1,6 +1,9 @@
 package com.likers.ams.securitytests;
 
+import com.likers.ams.attendance.AttendanceDayType;
 import com.likers.ams.attendance.AttendanceManagementService;
+import com.likers.ams.attendance.AttendanceCorrectionRequestService;
+import com.likers.ams.attendance.SignInHook;
 import com.likers.ams.attendance.AttendanceReviewService;
 import com.likers.ams.attendance.AttendanceExplanationDecision;
 import com.likers.ams.attendance.AttendanceResponse;
@@ -10,15 +13,20 @@ import com.likers.ams.attendance.api.AttendanceReviewSummaryResponse;
 import com.likers.ams.attendance.api.AttendanceExplanationResponse;
 import com.likers.ams.attendance.api.AttendanceReviewItem;
 import com.likers.ams.attendance.api.AttendanceController;
-import com.likers.ams.attendance.api.AttendanceManagementExceptionHandler;
+import com.likers.ams.common.api.GlobalExceptionHandler;
 import com.likers.ams.attendance.api.TeamAttendancePageResponse;
 import com.likers.ams.audit.AuditLogPageResponse;
 import com.likers.ams.audit.AuditLogQueryService;
+import com.likers.ams.audit.AuditLogService;
 import com.likers.ams.audit.api.AuditLogController;
 import com.likers.ams.report.AttendanceReportPeriod;
 import com.likers.ams.report.AttendanceReportResponse;
 import com.likers.ams.report.AttendanceReportService;
+import com.likers.ams.report.PayrollReportExcelExporter;
+import com.likers.ams.report.ReportPdfExporter;
 import com.likers.ams.report.api.AttendanceReportsController;
+import com.likers.ams.workreport.WorkReportService;
+import com.likers.ams.workreport.api.WorkReportController;
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.AuthEventService;
 import com.likers.ams.auth.EmployeeRole;
@@ -46,7 +54,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,7 +76,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.sessionCookie.secure=false"
+                "ams.security.cors.allowed-origins=http://localhost:5173"
         }
 )
 @AutoConfigureMockMvc
@@ -82,6 +93,10 @@ class AttendanceControllerContractTest {
     private AttendanceReportService attendanceReportService;
     @Autowired
     private AuditLogQueryService auditLogQueryService;
+    @Autowired
+    private SignInHook signInHook;
+    @Autowired
+    private WorkReportService workReportService;
 
     @Test
     void employeeCanReadOwnCurrentAttendanceState() throws Exception {
@@ -95,7 +110,9 @@ class AttendanceControllerContractTest {
                 AttendanceState.WORKING,
                 3600,
                 0,
-                List.of()
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(get("/api/v1/attendance/today")
@@ -105,6 +122,8 @@ class AttendanceControllerContractTest {
                 .andExpect(jsonPath("$.workday").value("2026-12-05"))
                 .andExpect(jsonPath("$.state").value("WORKING"))
                 .andExpect(jsonPath("$.workedSeconds").value(3600));
+
+        verify(signInHook).onDashboardLoad(EMPLOYEE_ID);
     }
 
     @Test
@@ -138,7 +157,9 @@ class AttendanceControllerContractTest {
                 AttendanceState.WORKING,
                 0,
                 0,
-                List.of()
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/clock-in")
@@ -164,7 +185,9 @@ class AttendanceControllerContractTest {
                 AttendanceState.COMPLETED,
                 28800,
                 0,
-                List.of()
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/clock-out")
@@ -189,7 +212,9 @@ class AttendanceControllerContractTest {
                 AttendanceState.ON_BREAK,
                 3600,
                 0,
-                List.of()
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/breaks/start")
@@ -216,7 +241,9 @@ class AttendanceControllerContractTest {
                 AttendanceState.WORKING,
                 3600,
                 900,
-                List.of()
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/breaks/801/end")
@@ -247,23 +274,34 @@ class AttendanceControllerContractTest {
     }
 
     @Test
-    void adminCannotUseEmployeeAttendanceActions() throws Exception {
+    void adminCanUseSelfServiceAttendanceWithOwnIdentity() throws Exception {
+        org.mockito.Mockito.clearInvocations(attendanceManagementService);
+        AccountPrincipal admin = new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false);
+        when(attendanceManagementService.history(eq(9L), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
         mockMvc.perform(get("/api/v1/attendance/today")
                         .session(authenticatedSession())
-                        .with(user(new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false))))
-                .andExpect(status().isForbidden());
+                        .with(user(admin)))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/attendance/history")
                         .session(authenticatedSession())
-                        .with(user(new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false))))
-                .andExpect(status().isForbidden());
+                        .with(user(admin)))
+                .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/attendance/breaks/start")
                         .session(authenticatedSession())
-                        .with(user(new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false)))
+                        .with(user(admin))
                         .with(csrf()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
 
-        verify(attendanceManagementService, never()).today(eq(9L));
-        verify(attendanceManagementService, never()).startBreak(eq(9L));
+        verify(attendanceManagementService).today(9L);
+        verify(attendanceManagementService).history(
+                eq(9L), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any());
+        verify(attendanceManagementService).startBreak(9L);
+        // Identity always comes from the principal, never from a client-supplied id.
+        verify(attendanceManagementService, never()).today(EMPLOYEE_ID);
+        verify(attendanceManagementService, never()).startBreak(EMPLOYEE_ID);
     }
 
     @Test
@@ -355,7 +393,8 @@ class AttendanceControllerContractTest {
         )).thenReturn(new AttendanceResponse(
                 701L, EMPLOYEE_ID, LocalDate.of(2026, 12, 5),
                 LocalDateTime.of(2026, 12, 5, 8, 0), LocalDateTime.of(2026, 12, 5, 16, 0),
-                "Asia/Kolkata", AttendanceState.COMPLETED, 28800, 0, List.of()
+                "Asia/Kolkata", AttendanceState.COMPLETED, 28800, 0, List.of(),
+                AttendanceDayType.WORKING_DAY, null, null, null, null, 0, false, false, null
         ));
 
         mockMvc.perform(put("/api/v1/admin/attendance/sessions/701/correction")
@@ -477,6 +516,150 @@ class AttendanceControllerContractTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void employeeCannotReadAdminAttendanceReviewSummary() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/attendance/review-summary")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotFlagAttendanceForReview() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/attendance/sessions/1/review")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"test\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotDecideAnAttendanceExplanation() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/attendance/explanations/1/decision")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"ACCEPTED\",\"reason\":\"test\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotCorrectAttendance() throws Exception {
+        mockMvc.perform(put("/api/v1/admin/attendance/sessions/1/correction")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"clockInAtUtc":"2026-12-05T08:00:00",
+                                 "clockOutAtUtc":"2026-12-05T16:30:00","reason":"test"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotReadTheBusinessAuditLog() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/audit")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotReadAdminAttendanceReports() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/reports/attendance")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .param("period", "DAILY")
+                        .param("date", "2026-12-05"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeHistoryUsesOnlyTheAuthenticatedEmployee() throws Exception {
+        clearInvocations(attendanceManagementService);
+        when(attendanceManagementService.history(eq(EMPLOYEE_ID), isNull(), isNull(), any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        mockMvc.perform(get("/api/v1/attendance/history")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .param("employeeId", "99"))
+                .andExpect(status().isOk());
+
+        verify(attendanceManagementService).history(eq(EMPLOYEE_ID), isNull(), isNull(), any());
+        verify(attendanceManagementService, never()).history(eq(99L), any(), any(), any());
+    }
+
+    @Test
+    void adminWithAScheduleGetsOnlyTheirOwnSelfServiceData() throws Exception {
+        Long adminId = 9L;
+        clearInvocations(attendanceManagementService, signInHook);
+        when(attendanceManagementService.today(adminId))
+                .thenReturn(attendanceResponseFor(adminId));
+        when(attendanceManagementService.history(eq(adminId), isNull(), isNull(), any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        mockMvc.perform(get("/api/v1/attendance/today")
+                        .session(authenticatedSession())
+                        .with(user(adminPrincipal())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value(adminId));
+        mockMvc.perform(get("/api/v1/attendance/history")
+                        .session(authenticatedSession())
+                        .with(user(adminPrincipal())))
+                .andExpect(status().isOk());
+
+        verify(attendanceManagementService).today(adminId);
+        verify(attendanceManagementService).history(eq(adminId), isNull(), isNull(), any());
+        verify(signInHook).onDashboardLoad(adminId);
+
+        // Employee-only correction endpoints stay closed to Admins.
+        mockMvc.perform(get("/api/v1/attendance/corrections")
+                        .session(authenticatedSession())
+                        .with(user(adminPrincipal())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotReadAdminWorkReports() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/work-reports")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal())))
+                .andExpect(status().isForbidden());
+    }
+
+    private AttendanceResponse attendanceResponseFor(Long employeeId) {
+        return new AttendanceResponse(
+                null,
+                employeeId,
+                LocalDate.of(2026, 12, 5),
+                null,
+                null,
+                "Asia/Kolkata",
+                AttendanceState.NOT_STARTED,
+                0,
+                0,
+                List.of(),
+                AttendanceDayType.WORKING_DAY,
+                null,
+                null,
+                null,
+                null,
+                0,
+                false,
+                false,
+                null
+        );
+    }
+
+    private AccountPrincipal adminPrincipal() {
+        return new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false);
+    }
+
     private AccountPrincipal employeePrincipal() {
         return new AccountPrincipal(EMPLOYEE_ID, "employee-1", "Test Employee", EmployeeRole.EMPLOYEE, false);
     }
@@ -502,7 +685,8 @@ class AttendanceControllerContractTest {
             AdminAttendanceController.class,
             AttendanceReportsController.class,
             AuditLogController.class,
-            AttendanceManagementExceptionHandler.class,
+            WorkReportController.class,
+            GlobalExceptionHandler.class,
             TestConfiguration.class
     })
     static class TestApplication {
@@ -531,13 +715,43 @@ class AttendanceControllerContractTest {
         }
 
         @Bean
+        SignInHook signInHook() {
+            return org.mockito.Mockito.mock(SignInHook.class);
+        }
+
+        @Bean
+        AttendanceCorrectionRequestService attendanceCorrectionRequestService() {
+            return org.mockito.Mockito.mock(AttendanceCorrectionRequestService.class);
+        }
+
+        @Bean
         AttendanceReportService attendanceReportService() {
             return org.mockito.Mockito.mock(AttendanceReportService.class);
         }
 
         @Bean
+        PayrollReportExcelExporter payrollReportExcelExporter() {
+            return org.mockito.Mockito.mock(PayrollReportExcelExporter.class);
+        }
+
+        @Bean
+        ReportPdfExporter reportPdfExporter() {
+            return org.mockito.Mockito.mock(ReportPdfExporter.class);
+        }
+
+        @Bean
+        AuditLogService auditLogService() {
+            return org.mockito.Mockito.mock(AuditLogService.class);
+        }
+
+        @Bean
         AuditLogQueryService auditLogQueryService() {
             return org.mockito.Mockito.mock(AuditLogQueryService.class);
+        }
+
+        @Bean
+        WorkReportService workReportService() {
+            return org.mockito.Mockito.mock(WorkReportService.class);
         }
     }
 }

@@ -35,6 +35,8 @@ class AccountAuthenticationServiceTest {
     private AuthEventRepository authEventRepository;
     @Mock
     private PasswordEncoder passwordEncoder;
+    @Mock
+    private com.likers.ams.notification.NotificationService notificationService;
 
     private AccountAuthenticationService service;
 
@@ -48,8 +50,9 @@ class AccountAuthenticationServiceTest {
                         new AmsSecurityProperties.Session(Duration.ofHours(8)),
                         new AmsSecurityProperties.Login(5, Duration.ofMinutes(15)),
                             new AmsSecurityProperties.Password(12),
-                            new AmsSecurityProperties.SessionCookie(false)
+                            new AmsSecurityProperties.Cors(java.util.List.of("http://localhost:5173"))
                 ),
+                notificationService,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
     }
@@ -84,6 +87,8 @@ class AccountAuthenticationServiceTest {
         when(employeeAccountRepository.findByLoginIdForUpdate("employee-1"))
                 .thenReturn(Optional.of(account));
         when(passwordEncoder.matches("wrong-password", "bcrypt-hash")).thenReturn(false);
+        when(authEventRepository.save(any(AuthEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         assertThatThrownBy(() -> service.authenticate("employee-1", "wrong-password"))
                 .isInstanceOf(BadCredentialsException.class)

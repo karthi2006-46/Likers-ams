@@ -8,12 +8,16 @@ import com.likers.ams.employee.EmployeeNotFoundException;
 import com.likers.ams.attendance.api.AttendanceReviewSummaryResponse;
 import com.likers.ams.attendance.api.TeamAttendanceItem;
 import com.likers.ams.attendance.api.TeamAttendancePageResponse;
+import com.likers.ams.holiday.HolidayRepository;
+import com.likers.ams.leave.ScheduledLeaveRepository;
 import com.likers.ams.notification.NotificationService;
 import com.likers.ams.schedule.ScheduleManagementService;
+import com.likers.ams.schedule.ScheduleType;
 import com.likers.ams.schedule.api.ScheduleResponse;
 import com.likers.ams.task.TaskTimerService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,15 +44,17 @@ import java.util.Optional;
 public class AttendanceManagementService {
     private static final String EMPLOYEE_WEB_SOURCE = "EMPLOYEE_WEB";
         private static final String ADMIN_CORRECTION_SOURCE = "ADMIN_CORRECTION";
-    private static final int DEFAULT_GRACE_PERIOD_MINUTES = 10;
-
-        // Auto-close threshold in minutes after shift end
-        private static final int AUTO_CLOSE_THRESHOLD_MINUTES = 120; // 2 hours
+        private static final String SIGN_IN_SOURCE = "SIGN_IN";
 
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceBreakRepository attendanceBreakRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final ScheduleManagementService scheduleManagementService;
+    private final ScheduledLeaveRepository scheduledLeaveRepository;
+    private final HolidayRepository holidayRepository;
+    private final AttendanceCalculationService calculationService;
+    private final AttendanceCalendarService calendarService;
+    private final AttendanceDayResultRepository attendanceDayResultRepository;
     private final TaskTimerService taskTimerService;
     private final AuditLogService auditLogService;
         private final NotificationService notificationService;
@@ -60,6 +66,11 @@ public class AttendanceManagementService {
             AttendanceBreakRepository attendanceBreakRepository,
             EmployeeAccountRepository employeeAccountRepository,
             ScheduleManagementService scheduleManagementService,
+            ScheduledLeaveRepository scheduledLeaveRepository,
+            HolidayRepository holidayRepository,
+            AttendanceCalculationService calculationService,
+            AttendanceCalendarService calendarService,
+            AttendanceDayResultRepository attendanceDayResultRepository,
             TaskTimerService taskTimerService,
             AuditLogService auditLogService,
                 NotificationService notificationService,
@@ -70,6 +81,11 @@ public class AttendanceManagementService {
         this.attendanceBreakRepository = attendanceBreakRepository;
         this.employeeAccountRepository = employeeAccountRepository;
         this.scheduleManagementService = scheduleManagementService;
+        this.scheduledLeaveRepository = scheduledLeaveRepository;
+        this.holidayRepository = holidayRepository;
+        this.calculationService = calculationService;
+        this.calendarService = calendarService;
+        this.attendanceDayResultRepository = attendanceDayResultRepository;
         this.taskTimerService = taskTimerService;
         this.auditLogService = auditLogService;
             this.notificationService = notificationService;
@@ -79,25 +95,50 @@ public class AttendanceManagementService {
 
     @Transactional(readOnly = true)
     public AttendanceResponse today(Long employeeId) {
-        EmployeeAccount employee = findActiveEmployee(employeeId);
+        EmployeeAccount employee = findActiveAccount(employeeId);
         Instant now = clock.instant();
         Optional<AttendanceSession> activeSession =
                 attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId);
-        if (activeSession.isPresent()) {
+        ZoneId zone;
+        try {
+            zone = companyZone();
+        } catch (AttendanceConfigurationException exception) {
+            // An already-active session can still be displayed using its persisted timezone.
+            if (activeSession.isEmpty()) {
+                throw exception;
+            }
+            zone = ZoneId.of(activeSession.get().getTimezoneId());
+        }
+        LocalDate workday = LocalDate.ofInstant(now, zone);
+        if (activeSession.isPresent() && !activeSession.get().getWorkday().equals(workday)) {
             return toResponse(activeSession.get(), now);
         }
 
-        ZoneId zone = companyZone();
-        LocalDate workday = LocalDate.ofInstant(now, zone);
-        return attendanceSessionRepository.findByEmployee_IdAndWorkday(employeeId, workday)
-                .map(session -> toResponse(session, now))
-                .orElseGet(() -> notStarted(employee, workday, zone));
+        List<AttendanceSession> sessions = new ArrayList<>(sessionsFor(employeeId, workday));
+        if (activeSession.isPresent()
+                && activeSession.get().getWorkday().equals(workday)
+                && sessions.stream().noneMatch(candidate -> candidate.getId().equals(activeSession.get().getId()))) {
+            sessions.add(activeSession.get());
+        }
+        ScheduleResponse schedule = scheduleFor(employeeId, workday);
+        AttendanceDayType dayType = dayType(employeeId, workday, schedule);
+        if (sessions.isEmpty()) {
+            return notStarted(employee, workday, zone, schedule, dayType);
+        }
+        return toResponse(employeeId, sessions, schedule, dayType, now, zone);
     }
 
+    /**
+     * Employee history: the same session rows as before, plus one honest row for
+     * each day in the range that has a persisted day result (for example ABSENT)
+     * or a non-working calendar classification (leave, holiday, weekly off).
+     * Only the signed-in employee's own id is ever queried.
+     */
     @Transactional(readOnly = true)
     public Page<AttendanceResponse> history(Long employeeId, LocalDate from, LocalDate to, Pageable pageable) {
-        findActiveEmployee(employeeId);
-        LocalDate end = to == null ? LocalDate.ofInstant(clock.instant(), companyZone()) : to;
+        findActiveAccount(employeeId);
+        ZoneId zone = companyZone();
+        LocalDate end = to == null ? LocalDate.ofInstant(clock.instant(), zone) : to;
         LocalDate start = from == null ? end.minusDays(29) : from;
         if (start.isAfter(end) || ChronoUnit.DAYS.between(start, end) > 365) {
             throw new AttendanceHistoryValidationException(
@@ -106,9 +147,36 @@ public class AttendanceManagementService {
         }
 
         Instant now = clock.instant();
-        return attendanceSessionRepository
-                .findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(employeeId, start, end, pageable)
-                .map(session -> toResponse(session, now));
+        Map<LocalDate, List<AttendanceSession>> sessionsByDay = new LinkedHashMap<>();
+        attendanceSessionRepository
+                .findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(employeeId, start, end)
+                .forEach(session -> sessionsByDay
+                        .computeIfAbsent(session.getWorkday(), ignored -> new ArrayList<>())
+                        .add(session));
+
+        List<AttendanceResponse> combined = new ArrayList<>();
+        for (LocalDate date = end; !date.isBefore(start); date = date.minusDays(1)) {
+            List<AttendanceSession> daySessions = sessionsByDay.get(date);
+            if (daySessions != null && !daySessions.isEmpty()) {
+                for (AttendanceSession session : daySessions) {
+                    combined.add(toResponse(session, now));
+                }
+                continue;
+            }
+            AttendanceDayResult dayResult = attendanceDayResultRepository
+                    .findByEmployee_IdAndWorkday(employeeId, date)
+                    .orElse(null);
+            ScheduleResponse schedule = scheduleFor(employeeId, date);
+            AttendanceDayType dayType = dayType(employeeId, date, schedule);
+            if (dayResult == null && dayType == AttendanceDayType.WORKING_DAY) {
+                continue;
+            }
+            combined.add(dayWithoutSession(employeeId, date, zone, schedule, dayType, dayResult, now));
+        }
+
+        int offset = (int) Math.min(pageable.getOffset(), combined.size());
+        int limit = Math.min(offset + pageable.getPageSize(), combined.size());
+        return new PageImpl<>(combined.subList(offset, limit), pageable, combined.size());
     }
 
     @Transactional(readOnly = true)
@@ -130,7 +198,7 @@ public class AttendanceManagementService {
         Page<TeamAttendanceItem> teamPage = employees.map(employee -> {
             AttendanceSession session = sessionsByEmployee.get(employee.getId());
             AttendanceResponse attendance = session == null
-                    ? notStarted(employee, workday, zone)
+                    ? notStarted(employee, workday, zone, null, AttendanceDayType.WORKING_DAY)
                     : toResponse(session, now);
             return new TeamAttendanceItem(
                     employee.getId(),
@@ -179,17 +247,21 @@ public class AttendanceManagementService {
         );
         Instant now = clock.instant();
         return sessions.stream()
-                .map(session -> toResponse(
-                        session,
+                .map(session -> buildResponse(
+                        session.getEmployee().getId(),
+                        List.of(session),
+                        breaksBySession.getOrDefault(session.getId(), List.of()),
+                        null,
+                        AttendanceDayType.WORKING_DAY,
                         now,
-                        breaksBySession.getOrDefault(session.getId(), List.of())
+                        ZoneId.of(session.getTimezoneId())
                 ))
                 .toList();
     }
 
     @Transactional
     public AttendanceResponse clockIn(Long employeeId) {
-        EmployeeAccount employee = lockActiveEmployee(employeeId);
+        EmployeeAccount employee = lockActiveAccount(employeeId);
         ZoneId zone = companyZone();
         Instant now = clock.instant();
         LocalDate workday = LocalDate.ofInstant(now, zone);
@@ -199,70 +271,133 @@ public class AttendanceManagementService {
                 .isPresent()) {
             throw new AttendanceConflictException("An attendance session is already active.");
         }
-        if (attendanceSessionRepository.findByEmployee_IdAndWorkday(employeeId, workday).isPresent()) {
-            throw new AttendanceConflictException("Attendance has already been completed for this workday.");
+        ScheduleResponse schedule = scheduleFor(employeeId, workday);
+        if (schedule == null) {
+            throw new AttendanceConflictException("No active schedule is assigned for this workday.");
         }
-
-        ScheduleResponse schedule = scheduleManagementService.resolveForEmployeeWorkday(employeeId, workday)
-                .filter(ScheduleResponse::active)
-                .orElseThrow(() -> new AttendanceConflictException(
-                        "No active schedule is assigned for this workday."
-                ));
         if (!schedule.workingDays().contains(workday.getDayOfWeek().getValue())) {
             throw new AttendanceConflictException("This date is not a scheduled working day.");
         }
+        List<AttendanceSession> sessionsToday = sessionsFor(employeeId, workday);
+        if (schedule.scheduleType() == ScheduleType.FIXED && !sessionsToday.isEmpty()) {
+            throw new AttendanceConflictException("Attendance has already been completed for this workday.");
+        }
+        AttendanceDayType dayType = dayType(employeeId, workday, schedule);
+        if (dayType == AttendanceDayType.LEAVE) {
+            throw new AttendanceConflictException("Today is leave; clock-in is not allowed.");
+        }
+        AttendanceSession saved = createSession(employee, workday, zone, schedule, dayType, EMPLOYEE_WEB_SOURCE, now);
+        return toResponse(employeeId, List.of(saved), schedule, dayType, now, zone);
+    }
 
+    /**
+     * Automatic clock-in for a successful sign-in (Policy 4.1). Idempotent:
+     * an open session, a fixed-shift session for the day, or a leave day makes
+     * it a no-op. {@code retryOnly} is used by dashboard retries and never
+     * starts a second session after an earlier one was closed the same day.
+     */
+    @Transactional
+    public void signIn(Long employeeId, boolean retryOnly) {
+        EmployeeAccount employee = employeeAccountRepository.findByIdForUpdate(employeeId)
+                .orElseThrow(() -> new EmployeeNotFoundException(employeeId));
+        if (!employee.isActive()) {
+            throw new EmployeeNotFoundException(employeeId);
+        }
+        ZoneId zone = companyZone();
+        Instant now = clock.instant();
+        LocalDate workday = LocalDate.ofInstant(now, zone);
+
+        if (attendanceSessionRepository
+                .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId)
+                .isPresent()) {
+            return;
+        }
+        ScheduleResponse schedule = scheduleFor(employeeId, workday);
+        if (employee.getRole() == EmployeeRole.ADMIN && schedule == null) {
+            // Admin accounts do not auto clock-in without a schedule.
+            return;
+        }
+        AttendanceDayType dayType = dayType(employeeId, workday, schedule);
+        if (dayType == AttendanceDayType.LEAVE) {
+            return;
+        }
+        List<AttendanceSession> sessionsToday = sessionsFor(employeeId, workday);
+        boolean fixedShift = schedule == null || schedule.scheduleType() == ScheduleType.FIXED;
+        if (!sessionsToday.isEmpty() && (fixedShift || retryOnly)) {
+            return;
+        }
+        createSession(employee, workday, zone, schedule, dayType, SIGN_IN_SOURCE, now);
+    }
+
+    /**
+     * Manual sign-out (Policy 4.1). Closes the open session if there is one;
+     * does nothing otherwise. Rejected while a break is active (Policy 4.4).
+     */
+    @Transactional
+    public void signOut(Long employeeId) {
+        lockActiveAccount(employeeId);
+        if (attendanceSessionRepository
+                .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId)
+                .isEmpty()) {
+            return;
+        }
+        clockOut(employeeId);
+    }
+
+    private AttendanceSession createSession(
+            EmployeeAccount employee,
+            LocalDate workday,
+            ZoneId zone,
+            ScheduleResponse schedule,
+            AttendanceDayType dayType,
+            String source,
+            Instant now
+    ) {
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        LocalTime localNow = LocalTime.ofInstant(now, zone);
-
-                // Calculate late status at clock-in time
-                boolean isLate = false;
-                if (schedule.fixedStartTime() != null) {
-                    int scheduledStartTime = schedule.fixedStartTime().getHour() * 60 + schedule.fixedStartTime().getMinute();
-                    int gracePeriod = schedule.gracePeriodMinutes() != null ? schedule.gracePeriodMinutes() : DEFAULT_GRACE_PERIOD_MINUTES;
-                    int lateThresholdTime = scheduledStartTime + gracePeriod;
-                    int clockInTime = localNow.getHour() * 60 + localNow.getMinute();
-                    isLate = clockInTime > lateThresholdTime;
-                }
-
-        AttendanceSession saved = new AttendanceSession();
-                saved.setEmployee(employee);
-                saved.setWorkday(workday);
-                saved.setClockInAtUtc(nowUtc);
-                saved.setTimezoneId(zone.getId());
-                saved.setClockInSource(EMPLOYEE_WEB_SOURCE);
-                saved.setNeedsReview(false);
-                saved.setAttendanceDayStatus("PRESENT");
-                        saved.setWasLate(isLate);
-                saved.setCreatedAtUtc(nowUtc);
-                saved.setUpdatedAtUtc(nowUtc);
-
-                AttendanceSession session = attendanceSessionRepository.saveAndFlush(saved);
-
-                if (isLate) {
-                    notificationService.notifyEmployee(
-                            employeeId,
-                            "ATTENDANCE",
-                            "Late Arrival Recorded",
-                            "You clocked in at " + localNow + " which is beyond your scheduled start time with grace period.",
-                            "ATTENDANCE_LATE:" + employeeId + ":" + saved.getWorkday()
-                    );
-                }
+        boolean needsReview = schedule == null;
+        var late = calculationService.lateResult(schedule, dayType, nowUtc, zone);
+        AttendanceSession session = new AttendanceSession();
+        session.setEmployee(employee);
+        session.setWorkday(workday);
+        session.setClockInAtUtc(nowUtc);
+        session.setTimezoneId(zone.getId());
+        session.setClockInSource(source);
+        session.setNeedsReview(needsReview);
+        session.setReviewReason(needsReview ? "No active schedule" : null);
+        session.setWasLate(late.late());
+        session.setAttendanceDayStatus(
+                needsReview
+                        ? AttendanceDayStatus.NEEDS_REVIEW.name()
+                        : late.late() ? AttendanceDayStatus.LATE.name() : AttendanceDayStatus.PRESENT.name()
+        );
+        session.setCreatedAtUtc(nowUtc);
+        session.setUpdatedAtUtc(nowUtc);
+        AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
 
         auditLogService.record(
-                employeeId,
+                employee.getId(),
                 "ATTENDANCE_CLOCKED_IN",
                 "ATTENDANCE_SESSION",
                 saved.getId().toString(),
                 null,
                 snapshot(saved)
         );
-        return toResponse(saved, now);
+        if (late.late()) {
+            LocalTime localNow = LocalTime.ofInstant(now, zone);
+            notificationService.notifyEmployee(
+                    employee.getId(),
+                    "ATTENDANCE",
+                    "Late Arrival Recorded",
+                    "You clocked in at " + localNow + ", beyond your shift start plus the configured grace period.",
+                    "ATTENDANCE_LATE:" + employee.getId() + ":" + workday
+            );
+        }
+        return saved;
     }
 
     @Transactional
     public AttendanceResponse clockOut(Long employeeId) {
-        lockActiveEmployee(employeeId);
+        lockActiveAccount(employeeId);
             Instant nowInstant = clock.instant();
             LocalDateTime nowUtc = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
 
@@ -282,8 +417,9 @@ public class AttendanceManagementService {
 
         if (activeSession.isEmpty()) {
                 // No active session - check for already-closed session to return status
-            return attendanceSessionRepository.findByEmployee_IdAndWorkday(employeeId, workday)
+            return sessionsFor(employeeId, workday).stream()
                     .filter(session -> session.getClockOutAtUtc() != null)
+                    .max(java.util.Comparator.comparing(AttendanceSession::getClockInAtUtc))
                         .map(session -> toResponse(session, nowInstant))
                     .orElseThrow(() -> new AttendanceConflictException(
                             "There is no active attendance session to clock out."
@@ -322,11 +458,6 @@ public class AttendanceManagementService {
             // Evaluate attendance status and auto-close
             AttendanceEvaluation evaluation = evaluateAttendance(session, breaks, nowUtc);
 
-            // Set auto-closed timestamp
-            LocalDateTime autoClosedAtUtc = evaluation.isAutoClosed() ? nowUtc : null;
-            session.setAutoClosedAtUtc(autoClosedAtUtc);
-                        session.setAutoClosePolicyVersion(evaluation.policyVersion);
-
             // Set clock out timestamp and source
         Map<String, Object> before = snapshot(session);
         session.setClockOutAtUtc(nowUtc);
@@ -348,20 +479,6 @@ public class AttendanceManagementService {
                                 evaluation.reviewReason
             );
 
-            // Record auto-close audit if applicable
-            if (evaluation.isAutoClosed()) {
-                            AttendanceDayStatus status = evaluation.attendanceStatus;
-                auditLogService.record(
-                        employeeId,
-                        "ATTENDANCE_AUTO_CLOSED",
-                        "ATTENDANCE_SESSION",
-                        saved.getId().toString(),
-                        before,
-                        attendanceEvaluationSnapshot(saved, evaluation),
-                                    "Auto-closed at " + nowInstant + "; status=" + status
-                );
-            }
-
             // Record attendance clocked out audit
             auditLogService.record(
                     employeeId,
@@ -372,38 +489,19 @@ public class AttendanceManagementService {
                 snapshot(saved)
         );
 
-                            AttendanceDayStatus status = evaluation.attendanceStatus();
-
-                            // Create in-app notification for half-day (late already notified at clock-in)
-                            if (status == AttendanceDayStatus.HALF_DAY) {
-                                notificationService.notifyEmployee(
-                                        employeeId,
-                                        "ATTENDANCE",
-                                        "Half-Day Recorded",
-                                        "Your worked hours today are less than half of your scheduled shift.",
-                                        "ATTENDANCE_HALF_DAY:" + employeeId + ":" + session.getWorkday()
-                                );
-                            }
-
-                            if (evaluation.isAutoClosed()) {
-                                String reason = "";
-                                if (status == AttendanceDayStatus.ABSENT) {
-                                    reason = " No clock-in detected";
-                                } else if (status == AttendanceDayStatus.HALF_DAY && session.isWasLate()) {
-                                    reason = " Late arrival";
-                                } else if (status == AttendanceDayStatus.HALF_DAY) {
-                                    reason = " Half-day worked";
-                    }
-                                notificationService.notifyEmployee(
-                                        employeeId,
-                                        "ATTENDANCE",
-                                        "Session Auto-Closed",
-                                        "Your attendance for " + session.getWorkday() + " has been auto-closed" + reason + ".",
-                                        "ATTENDANCE_AUTO_CLOSE:" + employeeId + ":" + session.getWorkday() + ":" + System.currentTimeMillis()
-                                );
-                            }
-
-            return toResponse(saved, nowInstant, evaluation);
+            ScheduleResponse schedule = scheduleFor(employeeId, session.getWorkday());
+            List<AttendanceSession> daySessions = new ArrayList<>(sessionsFor(employeeId, session.getWorkday()));
+            if (daySessions.stream().noneMatch(candidate -> candidate.getId().equals(saved.getId()))) {
+                daySessions.add(saved);
+            }
+            return toResponse(
+                    employeeId,
+                    daySessions,
+                    schedule,
+                    dayType(employeeId, session.getWorkday(), schedule),
+                    nowInstant,
+                    ZoneId.of(session.getTimezoneId())
+            );
         }
 
         /**
@@ -415,14 +513,8 @@ public class AttendanceManagementService {
                 List<AttendanceBreak> breaks,
                 LocalDateTime nowUtc
         ) {
-            LocalDateTime clockIn = session.getClockInAtUtc();
-            LocalDateTime clockOut = nowUtc;
-
         // Get schedule for this employee on this workday
-        ScheduleResponse schedule = scheduleManagementService.resolveForEmployeeWorkday(
-                session.getEmployee().getId(),
-                session.getWorkday()
-        ).orElse(null);
+        ScheduleResponse schedule = scheduleFor(session.getEmployee().getId(), session.getWorkday());
 
                 if (schedule == null) {
                                     // No schedule - flag for admin review instead of using fallback; no auto-close notification
@@ -432,7 +524,6 @@ public class AttendanceManagementService {
                     return new AttendanceEvaluation(
                                             AttendanceDayStatus.NEEDS_REVIEW,
                                             false,
-                            false,
                             "No schedule assigned for this workday.",
                             "1.1",
                             0,
@@ -440,79 +531,33 @@ public class AttendanceManagementService {
                     );
                 }
 
-        // Calculate half-day threshold from schedule: half of employee's scheduled shift
-                // Never use hardcoded fallback - must have schedule with requiredMinutes
-                if (schedule.requiredMinutes() == null) {
-            // No required minutes configured - flag for review; no auto-close notification
-            session.setNeedsReview(true);
-            session.setReviewReason("Schedule missing requiredMinutes configuration.");
-            session.setAttendanceDayStatus(AttendanceDayStatus.NEEDS_REVIEW.name());
-                    return new AttendanceEvaluation(
-                    AttendanceDayStatus.NEEDS_REVIEW,
-                    false,
-                            false,
-                            "Schedule missing requiredMinutes configuration.",
-                            "1.1",
-                            0,
-                            0
-                    );
+        // Single source of day math: login, breaks, net work, late, shortfall, overtime.
+        AttendanceMetrics metrics = calculationService.calculate(
+                schedule,
+                AttendanceDayType.WORKING_DAY,
+                List.of(session),
+                breaks,
+                ZoneId.of(session.getTimezoneId()),
+                nowUtc.toInstant(ZoneOffset.UTC)
+        );
+
+            boolean isLate = metrics.late();
+            String reviewReason = isLate ? "Clock-in beyond grace period" : null;
+
+        String attendanceDayStatus = isLate ? "LATE" : "PRESENT";
+        if (metrics.netWorkSeconds() <= 0) {
+            attendanceDayStatus = "ABSENT";
         }
 
-                long halfDayThresholdSeconds = Duration.ofMinutes(schedule.requiredMinutes() / 2L).getSeconds();
-
-            // Calculate elapsed time from clock-in to clock-out (excluding breaks)
-            Duration elapsedDuration = Duration.between(clockIn, clockOut);
-            long totalBreakDuration = Duration.ZERO.getSeconds();
-            for (AttendanceBreak breakRecord : breaks) {
-                if (breakRecord.getEndedAtUtc() != null) {
-                    totalBreakDuration = totalBreakDuration +
-                            Duration.between(breakRecord.getStartedAtUtc(), breakRecord.getEndedAtUtc()).getSeconds();
-                }
-            }
-            long workedSeconds = elapsedDuration.minusSeconds(totalBreakDuration).getSeconds();
-            workedSeconds = Math.max(0, workedSeconds);
-
-                    // Use wasLate from database (calculated at clock-in), not recalculating at clock-out
-                    boolean isLate = session.isWasLate();
-            String reviewReason = null;
-
-                if (isLate) {
-                reviewReason = "Clock-in beyond grace period";
-                }
-
-        // Determine attendance state and auto-close
-        String attendanceDayStatus = "PRESENT"; // default
-        boolean isAutoClosed = false;
-
-        long workedSecondsNoBreak = Math.max(0, workedSeconds);
-        if (workedSecondsNoBreak <= 0) {
-                // No work done - absent
-            attendanceDayStatus = "ABSENT";
-                isAutoClosed = true;
-            } else if (isLate) {
-                // Late arrival
-            attendanceDayStatus = "LATE";
-                isAutoClosed = true;
-        } else if (workedSecondsNoBreak < halfDayThresholdSeconds) {
-            // Less than half day worked - exactly half is NOT half-day
-            attendanceDayStatus = "HALF_DAY";
-                isAutoClosed = true;
-            }
-
-        // Determine if auto-close is needed (always false until scheduled job runs or clock-out)
-        boolean shouldAutoCloseAtClockOut = isAutoClosed;
-
-        // Persist attendance day status to database
         session.setAttendanceDayStatus(attendanceDayStatus);
 
             return new AttendanceEvaluation(
                 AttendanceDayStatus.valueOf(attendanceDayStatus),
                     isLate,
-                shouldAutoCloseAtClockOut,
                     reviewReason,
                 "1.1", // current policy version
-                    workedSeconds,
-                    totalBreakDuration / 60
+                    metrics.netWorkSeconds(),
+                    metrics.breakSeconds() / 60
             );
     }
 
@@ -522,55 +567,11 @@ public class AttendanceManagementService {
                 public record AttendanceEvaluation(
                         AttendanceDayStatus attendanceStatus,
                         boolean isLate,
-                        boolean isAutoClosed,
                         String reviewReason,
                         String policyVersion,
                         long workedSeconds,
                         long breakMinutes
                 ) {
-                }
-
-                /**
-                 * Holds the result of clock-in evaluation for late detection.
-                 */
-                private record ClockInEvaluation(
-                        AttendanceDayStatus attendanceStatus,
-                        boolean isLate
-                ) {
-                }
-
-                /**
-                 * Evaluates attendance status at clock-in time for late detection.
-                 */
-                private ClockInEvaluation evaluateAttendanceAtClockIn(
-                        AttendanceSession session,
-                        ScheduleResponse schedule
-                ) {
-                    LocalDateTime clockIn = session.getClockInAtUtc();
-
-                    // Determine late status: clock-in after scheduled start + grace period
-                    boolean isLate = false;
-
-                    // Use schedule's grace period with default 10 minutes
-                    int gracePeriodMinutes = DEFAULT_GRACE_PERIOD_MINUTES;
-                    if (schedule != null && schedule.gracePeriodMinutes() != null) {
-                        gracePeriodMinutes = schedule.gracePeriodMinutes();
-                    }
-
-                    // Check if clock-in was late (beyond grace period from schedule's fixed start time)
-                    if (schedule != null && schedule.fixedStartTime() != null) {
-                        LocalTime scheduledStart = schedule.fixedStartTime();
-                        int scheduledStartTime = scheduledStart.getHour() * 60 + scheduledStart.getMinute();
-                        int lateThresholdTime = scheduledStartTime + gracePeriodMinutes;
-                        int clockInTime = clockIn.getHour() * 60 + clockIn.getMinute();
-
-                        if (clockInTime > lateThresholdTime) {
-                            isLate = true;
-                        }
-                    }
-
-                    AttendanceDayStatus status = isLate ? AttendanceDayStatus.LATE : AttendanceDayStatus.PRESENT;
-                    return new ClockInEvaluation(status, isLate);
                 }
 
         /**
@@ -583,7 +584,6 @@ public class AttendanceManagementService {
             Map<String, Object> values = new LinkedHashMap<>();
             values.put("attendanceStatus", evaluation.attendanceStatus.name());
             values.put("isLate", evaluation.isLate);
-            values.put("isAutoClosed", evaluation.isAutoClosed);
             values.put("reviewReason", evaluation.reviewReason);
             values.put("policyVersion", evaluation.policyVersion);
             values.put("workedSeconds", evaluation.workedSeconds);
@@ -591,78 +591,12 @@ public class AttendanceManagementService {
             return values;
         }
 
-        /**
-         * Creates response with attendance evaluation data.
-         */
-        private AttendanceResponse toResponse(
-                AttendanceSession session,
-                Instant nowInstant,
-                AttendanceEvaluation evaluation
-        ) {
-            List<AttendanceBreak> breakRecords =
-                    attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(session.getId());
-            return toResponse(session, nowInstant, breakRecords, evaluation);
-        }
-
-        /**
-         * Creates response with attendance evaluation data.
-         */
-        private AttendanceResponse toResponse(
-                AttendanceSession session,
-                Instant nowInstant,
-                List<AttendanceBreak> breakRecords,
-                AttendanceEvaluation evaluation
-        ) {
-            LocalDateTime throughUtc = session.getClockOutAtUtc() == null
-                    ? LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC)
-                    : session.getClockOutAtUtc();
-            List<AttendanceBreakResponse> breakResponses = new ArrayList<>(breakRecords.size());
-            Duration totalBreakDuration = Duration.ZERO;
-            boolean onBreak = false;
-            for (AttendanceBreak attendanceBreak : breakRecords) {
-                LocalDateTime breakThroughUtc = attendanceBreak.getEndedAtUtc();
-                if (breakThroughUtc == null || breakThroughUtc.isAfter(throughUtc)) {
-                    breakThroughUtc = throughUtc;
-                }
-                Duration breakDuration = nonNegativeDuration(attendanceBreak.getStartedAtUtc(), breakThroughUtc);
-                totalBreakDuration = totalBreakDuration.plus(breakDuration);
-                onBreak |= attendanceBreak.getEndedAtUtc() == null;
-                breakResponses.add(new AttendanceBreakResponse(
-                        attendanceBreak.getId(),
-                        attendanceBreak.getStartedAtUtc(),
-                        attendanceBreak.getEndedAtUtc(),
-                        breakDuration.toSeconds()
-                ));
-            }
-
-            Duration elapsedDuration = nonNegativeDuration(session.getClockInAtUtc(), throughUtc);
-            long breakSeconds = totalBreakDuration.toSeconds();
-            long workedSeconds = Math.max(0, elapsedDuration.minus(totalBreakDuration).toSeconds());
-            AttendanceState state = session.getClockOutAtUtc() != null
-                    ? AttendanceState.COMPLETED
-                    : onBreak ? AttendanceState.ON_BREAK : AttendanceState.WORKING;
-
-            // Build response with evaluation data
-            return new AttendanceResponse(
-                    session.getId(),
-                    session.getEmployee().getId(),
-                    session.getWorkday(),
-                    session.getClockInAtUtc(),
-                    session.getClockOutAtUtc(),
-                    session.getTimezoneId(),
-                    state,
-                    workedSeconds,
-                    breakSeconds,
-                                List.copyOf(breakResponses)
-            );
-        }
-
         // Keep the existing toResponse methods for backward compatibility
         // ... (existing toResponse methods remain unchanged)
 
     @Transactional
     public AttendanceResponse startBreak(Long employeeId) {
-        EmployeeAccount employee = lockActiveEmployee(employeeId);
+        EmployeeAccount employee = lockActiveAccount(employeeId);
         AttendanceSession session = attendanceSessionRepository
                 .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId)
                 .orElseThrow(() -> new AttendanceConflictException(
@@ -710,7 +644,7 @@ public class AttendanceManagementService {
 
     @Transactional
     public AttendanceResponse endBreak(Long employeeId, Long breakId) {
-        lockActiveEmployee(employeeId);
+        lockActiveAccount(employeeId);
         AttendanceSession session = attendanceSessionRepository
                 .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId)
                 .orElseThrow(() -> new AttendanceConflictException(
@@ -745,19 +679,19 @@ public class AttendanceManagementService {
         return toResponse(session, now);
     }
 
-    private EmployeeAccount findActiveEmployee(Long employeeId) {
+    private EmployeeAccount findActiveAccount(Long employeeId) {
         EmployeeAccount employee = employeeAccountRepository.findById(employeeId)
                 .orElseThrow(() -> new EmployeeNotFoundException(employeeId));
-        if (employee.getRole() != EmployeeRole.EMPLOYEE || !employee.isActive()) {
+        if (!employee.isActive()) {
             throw new EmployeeNotFoundException(employeeId);
         }
         return employee;
     }
 
-    private EmployeeAccount lockActiveEmployee(Long employeeId) {
+    private EmployeeAccount lockActiveAccount(Long employeeId) {
         EmployeeAccount employee = employeeAccountRepository.findByIdForUpdate(employeeId)
                 .orElseThrow(() -> new EmployeeNotFoundException(employeeId));
-        if (employee.getRole() != EmployeeRole.EMPLOYEE || !employee.isActive()) {
+        if (!employee.isActive()) {
             throw new EmployeeNotFoundException(employeeId);
         }
         return employee;
@@ -776,7 +710,16 @@ public class AttendanceManagementService {
         }
     }
 
-    private AttendanceResponse notStarted(EmployeeAccount employee, LocalDate workday, ZoneId zone) {
+    private AttendanceResponse notStarted(
+            EmployeeAccount employee,
+            LocalDate workday,
+            ZoneId zone,
+            ScheduleResponse schedule,
+            AttendanceDayType dayType
+    ) {
+        AttendanceMetrics metrics = calculationService.calculate(
+                schedule, dayType, List.of(), List.of(), zone, clock.instant());
+        AttendanceDayStatus dayResult = dayResultStatus(employee.getId(), workday);
         return new AttendanceResponse(
                 null,
                 employee.getId(),
@@ -787,66 +730,224 @@ public class AttendanceManagementService {
                 AttendanceState.NOT_STARTED,
                 0,
                 0,
-                List.of()
+                List.of(),
+                dayType,
+                metrics,
+                scheduleType(schedule),
+                shiftStartTime(schedule),
+                shiftEndTime(schedule),
+                shiftSeconds(schedule),
+                false,
+                dayResult == AttendanceDayStatus.NEEDS_REVIEW,
+                dayResult
         );
     }
 
     private AttendanceResponse toResponse(AttendanceSession session, Instant now) {
-        List<AttendanceBreak> breakRecords =
-                attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(session.getId());
-        return toResponse(session, now, breakRecords);
+        Long employeeId = session.getEmployee().getId();
+        ScheduleResponse schedule = scheduleFor(employeeId, session.getWorkday());
+        AttendanceDayType dayType = dayType(employeeId, session.getWorkday(), schedule);
+        return toResponse(
+                employeeId,
+                List.of(session),
+                schedule,
+                dayType,
+                now,
+                ZoneId.of(session.getTimezoneId())
+        );
     }
 
+    /**
+     * Builds the day-level response from all of the day's sessions. Every total
+     * comes from the shared calculation service.
+     */
     private AttendanceResponse toResponse(
-            AttendanceSession session,
+            Long employeeId,
+            List<AttendanceSession> sessions,
+            ScheduleResponse schedule,
+            AttendanceDayType dayType,
             Instant now,
-            List<AttendanceBreak> breakRecords
+            ZoneId zone
     ) {
-        LocalDateTime throughUtc = session.getClockOutAtUtc() == null
-                ? LocalDateTime.ofInstant(now, ZoneOffset.UTC)
-                : session.getClockOutAtUtc();
+        List<AttendanceBreak> breakRecords = sessions.size() == 1
+                ? attendanceBreakRepository
+                        .findByAttendanceSession_IdOrderByStartedAtUtcAsc(sessions.get(0).getId())
+                : attendanceBreakRepository.findByAttendanceSession_IdInOrderByStartedAtUtcAsc(
+                        sessions.stream().map(AttendanceSession::getId).toList());
+        return buildResponse(employeeId, sessions, breakRecords, schedule, dayType, now, zone);
+    }
+
+    private AttendanceResponse buildResponse(
+            Long employeeId,
+            List<AttendanceSession> sessions,
+            List<AttendanceBreak> breakRecords,
+            ScheduleResponse schedule,
+            AttendanceDayType dayType,
+            Instant now,
+            ZoneId zone
+    ) {
+        AttendanceMetrics metrics = calculationService.calculate(schedule, dayType, sessions, breakRecords, zone, now);
+
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        AttendanceSession display = sessions.stream()
+                .filter(session -> session.getClockOutAtUtc() == null)
+                .reduce((first, second) -> second)
+                .orElse(sessions.get(sessions.size() - 1));
+        boolean onBreak = breakRecords.stream()
+                .anyMatch(attendanceBreak -> attendanceBreak.getEndedAtUtc() == null
+                        && attendanceBreak.getAttendanceSession().getId().equals(display.getId()));
+        boolean anyOpen = sessions.stream().anyMatch(session -> session.getClockOutAtUtc() == null);
+        AttendanceState state = anyOpen
+                ? (onBreak ? AttendanceState.ON_BREAK : AttendanceState.WORKING)
+                : AttendanceState.COMPLETED;
+
         List<AttendanceBreakResponse> breakResponses = new ArrayList<>(breakRecords.size());
-        Duration totalBreakDuration = Duration.ZERO;
-        boolean onBreak = false;
         for (AttendanceBreak attendanceBreak : breakRecords) {
-            LocalDateTime breakThroughUtc = attendanceBreak.getEndedAtUtc();
-            if (breakThroughUtc == null || breakThroughUtc.isAfter(throughUtc)) {
-                breakThroughUtc = throughUtc;
-            }
-            Duration breakDuration = nonNegativeDuration(attendanceBreak.getStartedAtUtc(), breakThroughUtc);
-            totalBreakDuration = totalBreakDuration.plus(breakDuration);
-            onBreak |= attendanceBreak.getEndedAtUtc() == null;
+            LocalDateTime sessionThrough = attendanceBreak.getAttendanceSession().getClockOutAtUtc() == null
+                    ? nowUtc
+                    : attendanceBreak.getAttendanceSession().getClockOutAtUtc();
+            long durationSeconds = calculationService.breakSeconds(attendanceBreak, sessionThrough, nowUtc);
             breakResponses.add(new AttendanceBreakResponse(
                     attendanceBreak.getId(),
                     attendanceBreak.getStartedAtUtc(),
                     attendanceBreak.getEndedAtUtc(),
-                    breakDuration.toSeconds()
+                    durationSeconds
             ));
         }
 
-        Duration elapsedDuration = nonNegativeDuration(session.getClockInAtUtc(), throughUtc);
-        long breakSeconds = totalBreakDuration.toSeconds();
-        long workedSeconds = Math.max(0, elapsedDuration.minus(totalBreakDuration).toSeconds());
-        AttendanceState state = session.getClockOutAtUtc() != null
-                ? AttendanceState.COMPLETED
-                : onBreak ? AttendanceState.ON_BREAK : AttendanceState.WORKING;
+        LocalDateTime dayClockIn = sessions.stream()
+                .map(AttendanceSession::getClockInAtUtc)
+                .min(LocalDateTime::compareTo)
+                .orElse(null);
+        LocalDateTime dayClockOut = anyOpen
+                ? null
+                : sessions.stream()
+                        .map(AttendanceSession::getClockOutAtUtc)
+                        .filter(java.util.Objects::nonNull)
+                        .max(LocalDateTime::compareTo)
+                        .orElse(null);
+        AttendanceDayStatus dayResult = dayResultStatus(employeeId, display.getWorkday());
+
         return new AttendanceResponse(
-                session.getId(),
-                session.getEmployee().getId(),
-                session.getWorkday(),
-                session.getClockInAtUtc(),
-                session.getClockOutAtUtc(),
-                session.getTimezoneId(),
+                display.getId(),
+                employeeId,
+                display.getWorkday(),
+                dayClockIn,
+                dayClockOut,
+                display.getTimezoneId(),
                 state,
-                workedSeconds,
-                breakSeconds,
-                List.copyOf(breakResponses)
+                metrics.netWorkSeconds(),
+                metrics.breakSeconds(),
+                List.copyOf(breakResponses),
+                dayType,
+                metrics,
+                scheduleType(schedule),
+                shiftStartTime(schedule),
+                shiftEndTime(schedule),
+                shiftSeconds(schedule),
+                incomplete(sessions),
+                needsReview(sessions) || dayResult == AttendanceDayStatus.NEEDS_REVIEW,
+                dayResult
         );
     }
 
-    private Duration nonNegativeDuration(LocalDateTime start, LocalDateTime end) {
-        Duration duration = Duration.between(start, end);
-        return duration.isNegative() ? Duration.ZERO : duration;
+    private AttendanceResponse dayWithoutSession(
+            Long employeeId,
+            LocalDate workday,
+            ZoneId zone,
+            ScheduleResponse schedule,
+            AttendanceDayType dayType,
+            AttendanceDayResult dayResult,
+            Instant now
+    ) {
+        AttendanceMetrics metrics = calculationService.calculate(
+                schedule, dayType, List.of(), List.of(), zone, now);
+        AttendanceDayStatus status = dayResult != null
+                ? dayResult.getAttendanceStatus()
+                : switch (dayType) {
+                    case LEAVE -> AttendanceDayStatus.ON_LEAVE;
+                    case HOLIDAY -> AttendanceDayStatus.HOLIDAY;
+                    case WEEKLY_OFF -> AttendanceDayStatus.WEEKLY_OFF;
+                    case WORKING_DAY -> null;
+                };
+        return new AttendanceResponse(
+                null,
+                employeeId,
+                workday,
+                null,
+                null,
+                zone.getId(),
+                AttendanceState.NOT_STARTED,
+                0,
+                0,
+                List.of(),
+                dayType,
+                metrics,
+                scheduleType(schedule),
+                shiftStartTime(schedule),
+                shiftEndTime(schedule),
+                shiftSeconds(schedule),
+                false,
+                status == AttendanceDayStatus.NEEDS_REVIEW,
+                status
+        );
+    }
+
+    private AttendanceDayStatus dayResultStatus(Long employeeId, LocalDate workday) {
+        return attendanceDayResultRepository.findByEmployee_IdAndWorkday(employeeId, workday)
+                .map(AttendanceDayResult::getAttendanceStatus)
+                .orElse(null);
+    }
+
+    private static boolean incomplete(List<AttendanceSession> sessions) {
+        return sessions.stream().anyMatch(session ->
+                "INCOMPLETE".equals(session.getAttendanceDayStatus()));
+    }
+
+    private static boolean needsReview(List<AttendanceSession> sessions) {
+        return sessions.stream().anyMatch(AttendanceSession::isNeedsReview);
+    }
+
+    private static ScheduleType scheduleType(ScheduleResponse schedule) {
+        return schedule == null ? null : schedule.scheduleType();
+    }
+
+    private static LocalTime shiftStartTime(ScheduleResponse schedule) {
+        return schedule != null && schedule.scheduleType() == ScheduleType.FIXED
+                ? schedule.fixedStartTime()
+                : null;
+    }
+
+    private static LocalTime shiftEndTime(ScheduleResponse schedule) {
+        return schedule != null && schedule.scheduleType() == ScheduleType.FIXED
+                ? schedule.fixedEndTime()
+                : null;
+    }
+
+    private static long shiftSeconds(ScheduleResponse schedule) {
+        if (schedule == null) {
+            return 0;
+        }
+        if (schedule.scheduleType() == ScheduleType.FIXED
+                && schedule.fixedStartTime() != null
+                && schedule.fixedEndTime() != null) {
+            long seconds = Duration.between(
+                    schedule.fixedStartTime(), schedule.fixedEndTime()).toSeconds();
+            return seconds < 0 ? seconds + Duration.ofDays(1).toSeconds() : seconds;
+        }
+        return schedule.requiredMinutes() == null ? 0 : schedule.requiredMinutes() * 60L;
+    }
+
+    private List<AttendanceSession> sessionsFor(Long employeeId, LocalDate workday) {
+        return attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(employeeId, workday);
+    }
+
+    private ScheduleResponse scheduleFor(Long employeeId, LocalDate workday) {
+        return calendarService.scheduleFor(employeeId, workday);
+    }
+
+    private AttendanceDayType dayType(Long employeeId, LocalDate workday, ScheduleResponse schedule) {
+        return calendarService.dayType(employeeId, workday, schedule);
     }
 
     private Map<String, Object> snapshot(AttendanceSession session) {

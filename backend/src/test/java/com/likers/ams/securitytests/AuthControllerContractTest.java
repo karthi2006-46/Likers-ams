@@ -1,7 +1,6 @@
 package com.likers.ams.securitytests;
 
 import com.likers.ams.auth.AccountPrincipal;
-import com.likers.ams.auth.AuthEventLogoutHandler;
 import com.likers.ams.auth.AuthEventService;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.auth.PasswordChangeService;
@@ -51,7 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.sessionCookie.secure=false"
+                "ams.security.cors.allowed-origins=http://localhost:5173"
         }
 )
 @AutoConfigureMockMvc
@@ -62,10 +61,14 @@ class AuthControllerContractTest {
     private PasswordChangeService passwordChangeService;
     @Autowired
     private AuthEventService authEventService;
+    @Autowired
+    private com.likers.ams.attendance.SignInHook signInHook;
+    @Autowired
+    private com.likers.ams.attendance.AttendanceManagementService attendanceManagementService;
 
     @BeforeEach
     void resetMocks() {
-        reset(passwordChangeService, authEventService);
+        reset(passwordChangeService, authEventService, signInHook, attendanceManagementService);
     }
 
     @Test
@@ -140,11 +143,78 @@ class AuthControllerContractTest {
                         .session(session))
                 .andExpect(status().isNoContent());
 
-        mockMvc.perform(get("/api/v1/auth/me").session(session))
-                .andExpect(status().isUnauthorized());
+        assertThat(session.isInvalid()).isTrue();
         verify(authEventService).record(42L, "employee-1", com.likers.ams.auth.AuthEventType.LOGOUT);
         org.mockito.Mockito.verify(authEventService, org.mockito.Mockito.never())
                 .record(42L, "employee-1", com.likers.ams.auth.AuthEventType.SESSION_EXPIRED);
+    }
+
+    @Test
+    void logoutClocksOutEmployeeAttendance() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/v1/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"loginId":"employee-1","password":"correct-password"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
+
+        mockMvc.perform(post("/api/v1/auth/logout").with(csrf()).session(session))
+                .andExpect(status().isNoContent());
+
+        verify(attendanceManagementService).signOut(42L);
+    }
+
+    @Test
+    void logoutIsRejectedWhileABreakIsActiveAndKeepsTheSession() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/v1/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"loginId":"employee-1","password":"correct-password"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
+        org.mockito.Mockito.doThrow(new com.likers.ams.attendance.AttendanceConflictException(
+                        "End the active break before Clock Out."))
+                .when(attendanceManagementService).signOut(42L);
+
+        mockMvc.perform(post("/api/v1/auth/logout").with(csrf()).session(session))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ATTENDANCE_CONFLICT"));
+
+        mockMvc.perform(get("/api/v1/auth/me").session(session))
+                .andExpect(status().isOk());
+        assertThat(session.isInvalid()).isFalse();
+    }
+
+    @Test
+    void successfulLoginStartsAutomaticClockIn() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"loginId":"employee-1","password":"correct-password"}
+                                """))
+                .andExpect(status().isOk());
+
+        verify(signInHook).onSignIn(42L);
+    }
+
+    @Test
+    void temporaryPasswordLoginDoesNotClockIn() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"loginId":"temporary-employee","password":"correct-password"}
+                                """))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verifyNoInteractions(signInHook);
     }
 
     @Test
@@ -209,12 +279,12 @@ class AuthControllerContractTest {
             useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(
                     type = FilterType.REGEX,
-                    pattern = "com\\.likers\\.ams\\.auth\\.api\\.(AuthController|AuthExceptionHandler)"
+                    pattern = "com\\.likers\\.ams\\.auth\\.api\\.AuthController"
             )
     )
     @Import({
             SecurityConfiguration.class,
-            AuthEventLogoutHandler.class,
+            com.likers.ams.common.api.GlobalExceptionHandler.class,
             TestAuthenticationConfiguration.class
     })
     static class TestApplication {
@@ -225,6 +295,16 @@ class AuthControllerContractTest {
         @Bean
         AuthEventService authEventService() {
             return org.mockito.Mockito.mock(AuthEventService.class);
+        }
+
+        @Bean
+        com.likers.ams.attendance.SignInHook signInHook() {
+            return org.mockito.Mockito.mock(com.likers.ams.attendance.SignInHook.class);
+        }
+
+        @Bean
+        com.likers.ams.attendance.AttendanceManagementService attendanceManagementService() {
+            return org.mockito.Mockito.mock(com.likers.ams.attendance.AttendanceManagementService.class);
         }
 
         @Bean

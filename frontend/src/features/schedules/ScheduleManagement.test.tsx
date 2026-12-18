@@ -179,7 +179,8 @@ describe('schedule and holiday management', () => {
       requiredMinutes: null,
       allowedStartTime: null,
       allowedEndTime: null,
-          gracePeriodMinutes: 10,
+      gracePeriodMinutes: null,
+      breakAllowanceMinutes: null,
       workingDays: [1, 2, 3, 4, 5, 6],
     }))
   })

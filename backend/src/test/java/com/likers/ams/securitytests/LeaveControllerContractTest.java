@@ -6,7 +6,7 @@ import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.leave.LeaveManagementService;
 import com.likers.ams.leave.api.AdminLeaveController;
 import com.likers.ams.leave.api.EmployeeLeaveController;
-import com.likers.ams.leave.api.LeaveManagementExceptionHandler;
+import com.likers.ams.common.api.GlobalExceptionHandler;
 import com.likers.ams.leave.api.LeavePageResponse;
 import com.likers.ams.notification.NotificationService;
 import com.likers.ams.notification.api.NotificationController;
@@ -39,6 +39,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -49,7 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "ams.security.login.max-failed-attempts=5",
                 "ams.security.login.lockout-duration=15m",
                 "ams.security.password.minimum-length=12",
-                "ams.security.sessionCookie.secure=false"
+                "ams.security.cors.allowed-origins=http://localhost:5173"
         }
 )
 @AutoConfigureMockMvc
@@ -116,6 +117,52 @@ class LeaveControllerContractTest {
     }
 
     @Test
+    void employeeCannotCreateLeaveTypes() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/leave-types")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Casual\",\"payTreatment\":\"PAID\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotUpdateLeaveTypes() throws Exception {
+        mockMvc.perform(put("/api/v1/admin/leave-types/1")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Casual\",\"payTreatment\":\"PAID\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotUpdateScheduledLeave() throws Exception {
+        mockMvc.perform(put("/api/v1/admin/leaves/1")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"leaveTypeId":13,"startsOn":"2026-12-10","endsOn":"2026-12-12","reason":"Planned"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotCancelScheduledLeave() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/leaves/1/cancel")
+                        .session(authenticatedSession())
+                        .with(user(employeePrincipal()))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"test\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void notificationListIsScopedToAuthenticatedEmployee() throws Exception {
         when(notificationService.list(eq(EMPLOYEE_ID), any()))
                 .thenReturn(new NotificationPageResponse(List.of(), 0, 20, 0, 0));
@@ -157,7 +204,7 @@ class LeaveControllerContractTest {
             AdminLeaveController.class,
             EmployeeLeaveController.class,
             NotificationController.class,
-            LeaveManagementExceptionHandler.class,
+            GlobalExceptionHandler.class,
             TestConfiguration.class
     })
     static class TestApplication {

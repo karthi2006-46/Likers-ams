@@ -756,6 +756,9 @@ function ScheduleEditor({
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
     initial?.gracePeriodMinutes?.toString() ?? '',
   )
+  const [breakAllowanceMinutes, setBreakAllowanceMinutes] = useState(
+    initial?.breakAllowanceMinutes?.toString() ?? '',
+  )
   const [workingDays, setWorkingDays] = useState<number[]>(initial?.workingDays ?? [1, 2, 3, 4, 5])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -768,7 +771,8 @@ function ScheduleEditor({
       requiredMinutes: scheduleType === 'FIXED' ? null : Number(requiredMinutes),
       allowedStartTime: allowedStartTime || null,
       allowedEndTime: allowedEndTime || null,
-      gracePeriodMinutes: gracePeriodMinutes === '' ? 10 : Number(gracePeriodMinutes),
+      gracePeriodMinutes: gracePeriodMinutes === '' ? null : Number(gracePeriodMinutes),
+      breakAllowanceMinutes: breakAllowanceMinutes === '' ? null : Number(breakAllowanceMinutes),
       workingDays: [...workingDays].sort((a, b) => a - b),
     })
   }
@@ -859,15 +863,31 @@ function ScheduleEditor({
           onChange={(event) => setAllowedEndTime(event.target.value)}
           value={allowedEndTime}
         />
+        {scheduleType === 'FIXED' && (
+          <TextInput
+            containerClassName="sm:col-span-2"
+            hint={
+              gracePeriodMinutes === ''
+                ? 'Warning: no grace period is set, so lateness is measured from the shift start. Set a value if the company allows a grace period.'
+                : 'Minutes after the scheduled start before lateness is recorded.'
+            }
+            id="schedule-grace"
+            label="Grace period in minutes (optional)"
+            min={0}
+            onChange={(event) => setGracePeriodMinutes(event.target.value)}
+            type="number"
+            value={gracePeriodMinutes}
+          />
+        )}
         <TextInput
           containerClassName="sm:col-span-2"
-          hint="Minutes after the scheduled start before lateness is recorded."
-          id="schedule-grace"
-          label="Grace period in minutes (optional)"
+          hint="Daily break allowance. Defaults to 60 minutes when unset."
+          id="schedule-break-allowance"
+          label="Break allowance in minutes (optional)"
           min={0}
-          onChange={(event) => setGracePeriodMinutes(event.target.value)}
+          onChange={(event) => setBreakAllowanceMinutes(event.target.value)}
           type="number"
-          value={gracePeriodMinutes}
+          value={breakAllowanceMinutes}
         />
       </div>
 

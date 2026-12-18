@@ -2,6 +2,7 @@ package com.likers.ams.task.api;
 
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.EmployeeRole;
+import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskManagementService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
@@ -45,9 +46,14 @@ public class TaskController {
     );
 
     private final TaskManagementService taskManagementService;
+    private final TaskExtensionService taskExtensionService;
 
-    public TaskController(TaskManagementService taskManagementService) {
+    public TaskController(
+            TaskManagementService taskManagementService,
+            TaskExtensionService taskExtensionService
+    ) {
         this.taskManagementService = taskManagementService;
+        this.taskExtensionService = taskExtensionService;
     }
 
     @GetMapping
@@ -90,6 +96,14 @@ public class TaskController {
             @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
     ) {
         return taskManagementService.listAssignments(taskId, bounded(pageable, ASSIGNMENT_SORT_FIELDS));
+    }
+
+    @GetMapping("/assignments/overdue")
+    public TaskPageResponse<TaskAssignmentResponse> overdueAssignments(
+            @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
+    ) {
+        return taskManagementService.overdueAssignments(
+                bounded(pageable, ASSIGNMENT_SORT_FIELDS));
     }
 
     @PostMapping("/{taskId}/assignments")
@@ -143,5 +157,22 @@ public class TaskController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 pageable.getSort()
         );
+    }
+
+    @GetMapping("/extension-requests")
+    public org.springframework.data.domain.Page<TaskExtensionResponse> extensionRequests(
+            @PageableDefault(size = 20) Pageable pageable
+    ) {
+        return taskExtensionService.adminList(PageRequest.of(
+                pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)));
+    }
+
+    @PostMapping("/extension-requests/{requestId}/decision")
+    public TaskExtensionResponse decideExtension(
+            @PathVariable Long requestId,
+            @Valid @RequestBody TaskExtensionDecisionRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return taskExtensionService.decide(actor.getEmployeeId(), requestId, request);
     }
 }

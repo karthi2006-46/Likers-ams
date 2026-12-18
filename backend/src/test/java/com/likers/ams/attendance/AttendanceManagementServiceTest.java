@@ -4,6 +4,8 @@ import com.likers.ams.audit.AuditLogService;
 import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
 import com.likers.ams.auth.EmployeeRole;
+import com.likers.ams.holiday.HolidayRepository;
+import com.likers.ams.leave.ScheduledLeaveRepository;
 import com.likers.ams.notification.NotificationService;
 import com.likers.ams.schedule.ScheduleManagementService;
 import com.likers.ams.schedule.ScheduleType;
@@ -61,6 +63,14 @@ class AttendanceManagementServiceTest {
     @Mock
     private ScheduleManagementService scheduleManagementService;
     @Mock
+    private ScheduledLeaveRepository scheduledLeaveRepository;
+    @Mock
+    private HolidayRepository holidayRepository;
+    private final AttendanceCalculationService calculationService = new AttendanceCalculationService();
+    private AttendanceCalendarService calendarService;
+    @Mock
+    private AttendanceDayResultRepository attendanceDayResultRepository;
+    @Mock
     private TaskTimerService taskTimerService;
     @Mock
     private AuditLogService auditLogService;
@@ -76,11 +86,18 @@ class AttendanceManagementServiceTest {
         employee.setId(EMPLOYEE_ID);
         employee.setRole(EmployeeRole.EMPLOYEE);
         employee.setActive(true);
+        calendarService = new AttendanceCalendarService(
+                scheduleManagementService, scheduledLeaveRepository, holidayRepository);
         service = new AttendanceManagementService(
                 attendanceSessionRepository,
                 attendanceBreakRepository,
                 employeeAccountRepository,
                 scheduleManagementService,
+                scheduledLeaveRepository,
+                holidayRepository,
+                calculationService,
+                calendarService,
+                attendanceDayResultRepository,
                 taskTimerService,
                 auditLogService,
                 notificationService,
@@ -95,8 +112,8 @@ class AttendanceManagementServiceTest {
 
     @Test
     void clockInCreatesOneSessionForTheCompanyLocalScheduledWorkday() {
-        when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of());
         when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
             AttendanceSession session = invocation.<AttendanceSession>getArgument(0);
             session.setId(SESSION_ID);
@@ -116,7 +133,7 @@ class AttendanceManagementServiceTest {
         attendanceCreationOrder.verify(attendanceSessionRepository)
                 .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID);
         attendanceCreationOrder.verify(attendanceSessionRepository)
-                .findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5));
+                .findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5));
         attendanceCreationOrder.verify(attendanceSessionRepository).saveAndFlush(sessionCaptor.capture());
         assertThat(sessionCaptor.getValue().getClockInSource()).isEqualTo("EMPLOYEE_WEB");
         verify(auditLogService).record(
@@ -141,12 +158,13 @@ class AttendanceManagementServiceTest {
         session.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 4, 0));
         session.setTimezoneId("Asia/Kolkata");
         when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(scheduleManagementService.resolveForEmployeeWorkday(eq(EMPLOYEE_ID), any()))
+                .thenReturn(Optional.of(schedule(true, List.of(1, 2, 3, 4, 5, 6, 7))));
         when(attendanceSessionRepository.findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(
-                eq(EMPLOYEE_ID),
-                eq(from),
-                eq(to),
-                any()
-        )).thenReturn(new PageImpl<>(List.of(session), PageRequest.of(0, 20), 1));
+                EMPLOYEE_ID,
+                from,
+                to
+        )).thenReturn(List.of(session));
         when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
                 .thenReturn(List.of());
 
@@ -161,10 +179,9 @@ class AttendanceManagementServiceTest {
             assertThat(response.workedSeconds()).isEqualTo(28_800);
         });
         verify(attendanceSessionRepository).findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(
-                eq(EMPLOYEE_ID),
-                eq(from),
-                eq(to),
-                any()
+                EMPLOYEE_ID,
+                from,
+                to
         );
     }
 
@@ -546,8 +563,8 @@ class AttendanceManagementServiceTest {
     void clockInRejectsACompletedSessionForTheSameWorkday() {
         AttendanceSession existing = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
         existing.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 6, 0));
-        when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                .thenReturn(Optional.of(existing));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(existing));
 
         assertThatThrownBy(() -> service.clockIn(EMPLOYEE_ID))
                 .isInstanceOf(AttendanceConflictException.class);
@@ -588,6 +605,11 @@ class AttendanceManagementServiceTest {
                 attendanceBreakRepository,
                 employeeAccountRepository,
                 scheduleManagementService,
+                scheduledLeaveRepository,
+                holidayRepository,
+                calculationService,
+                calendarService,
+                attendanceDayResultRepository,
                 taskTimerService,
                 auditLogService,
                     notificationService,
@@ -620,8 +642,8 @@ class AttendanceManagementServiceTest {
 
     @Test
     void clockInDoesNotMisreportAnUnclassifiedPersistenceConstraintFailure() {
-        when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of());
         when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
                 .thenThrow(new DataIntegrityViolationException("foreign key constraint"));
 
@@ -637,8 +659,8 @@ class AttendanceManagementServiceTest {
         AttendanceSession existing = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
         when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
                 .thenReturn(Optional.of(existing), Optional.empty());
-        when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                .thenReturn(Optional.of(existing));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(existing));
         when(attendanceSessionRepository.saveAndFlush(existing)).thenReturn(existing);
 
         AttendanceResponse firstResponse = service.clockOut(EMPLOYEE_ID);
@@ -664,8 +686,8 @@ class AttendanceManagementServiceTest {
 
     @Test
     void clockOutRejectsWhenNoAttendanceSessionExists() {
-        when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of());
 
         assertThatThrownBy(() -> service.clockOut(EMPLOYEE_ID))
                 .isInstanceOf(AttendanceConflictException.class)
@@ -682,6 +704,11 @@ class AttendanceManagementServiceTest {
                 attendanceBreakRepository,
                 employeeAccountRepository,
                 scheduleManagementService,
+                scheduledLeaveRepository,
+                holidayRepository,
+                calculationService,
+                calendarService,
+                attendanceDayResultRepository,
                 taskTimerService,
                 auditLogService,
                     notificationService,
@@ -715,6 +742,11 @@ class AttendanceManagementServiceTest {
                 attendanceBreakRepository,
                 employeeAccountRepository,
                 scheduleManagementService,
+                scheduledLeaveRepository,
+                holidayRepository,
+                calculationService,
+                calendarService,
+                attendanceDayResultRepository,
                 taskTimerService,
                 auditLogService,
                     notificationService,
@@ -729,6 +761,292 @@ class AttendanceManagementServiceTest {
 
         assertThat(response.state()).isEqualTo(AttendanceState.WORKING);
         assertThat(response.workday()).isEqualTo(LocalDate.of(2026, 12, 5));
+    }
+
+    @Test
+    void signInIsIdempotentWhileASessionIsOpen() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5))));
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void fixedShiftSignInDoesNotClockInTwiceOnTheSameDay() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(completedSession(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5)))));
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void flexibleShiftSignInStartsANewSessionAfterAnEarlierOneClosed() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(completedSession(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5)))));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+            AttendanceSession session = invocation.getArgument(0);
+            session.setId(702L);
+            return session;
+        });
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        verify(attendanceSessionRepository).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void dashboardRetryDoesNotStartAnotherSessionAfterAnEarlierOneClosed() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(completedSession(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5)))));
+
+        service.signIn(EMPLOYEE_ID, true);
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void leaveDaySignInDoesNotClockIn() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduledLeaveRepository.existsScheduledOverlap(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 5), null))
+                .thenReturn(true);
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void signOutIsRejectedWhileABreakIsActive() {
+        AttendanceSession open = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(open));
+        when(attendanceBreakRepository.findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(breakRecord(
+                        801L, open, LocalDateTime.of(2026, 12, 4, 19, 30), null)));
+
+        assertThatThrownBy(() -> service.signOut(EMPLOYEE_ID))
+                .isInstanceOf(AttendanceConflictException.class)
+                .hasMessageContaining("break");
+    }
+
+    @Test
+    void signOutDoesNothingWhenNoSessionIsOpen() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+
+        service.signOut(EMPLOYEE_ID);
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any(AttendanceSession.class));
+    }
+
+    @Test
+    void todayAggregatesMultipleSessionsForTheDay() {        AttendanceSession morning = activeSession(701L, LocalDate.of(2026, 12, 5));
+        morning.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 18, 0));
+        morning.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        AttendanceSession evening = activeSession(702L, LocalDate.of(2026, 12, 5));
+        evening.setClockInAtUtc(LocalDateTime.of(2026, 12, 4, 19, 30));
+        evening.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 20, 0));
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(morning, evening));
+        when(attendanceBreakRepository.findByAttendanceSession_IdInOrderByStartedAtUtcAsc(any()))
+                .thenReturn(List.of());
+
+        AttendanceResponse response = service.today(EMPLOYEE_ID);
+
+        assertThat(response.workedSeconds()).isEqualTo(5400);
+        assertThat(response.state()).isEqualTo(AttendanceState.COMPLETED);
+    }
+
+    @Test
+    void todayReportsLeaveDayWithoutAttendance() {
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduledLeaveRepository.existsScheduledOverlap(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 5), null))
+                .thenReturn(true);
+
+        AttendanceResponse response = service.today(EMPLOYEE_ID);
+
+        assertThat(response.dayType()).isEqualTo(AttendanceDayType.LEAVE);
+        assertThat(response.state()).isEqualTo(AttendanceState.NOT_STARTED);
+    }
+
+    @Test
+    void flexibleClockInAllowsAnotherSessionAfterAnEarlierOneClosed() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(completedSession(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5)))));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+            AttendanceSession session = invocation.getArgument(0);
+            session.setId(702L);
+            return session;
+        });
+
+        AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+        assertThat(response.id()).isEqualTo(702L);
+    }
+
+    @Test
+    void signOutClocksOutTheOpenSessionAndStopsTheTaskTimer() {
+        AttendanceSession open = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(open));
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                .thenReturn(List.of());
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.signOut(EMPLOYEE_ID);
+
+        verify(taskTimerService).stopForClockOut(eq(EMPLOYEE_ID), eq(SESSION_ID), any());
+        assertThat(open.getClockOutAtUtc()).isNotNull();
+    }
+
+    @Test
+    void todayExposesTheOwnScheduleContextAndMetrics() {
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(schedule(true, List.of(6))));
+        when(scheduledLeaveRepository.existsScheduledOverlap(EMPLOYEE_ID, workday, workday, null))
+                .thenReturn(false);
+        when(holidayRepository.existsApplicableHoliday(EMPLOYEE_ID, workday)).thenReturn(false);
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.empty());
+
+        AttendanceResponse response = service.today(EMPLOYEE_ID);
+
+        assertThat(response.employeeId()).isEqualTo(EMPLOYEE_ID);
+        assertThat(response.scheduleType()).isEqualTo(ScheduleType.FIXED);
+        assertThat(response.shiftStartTime()).isEqualTo(LocalTime.of(9, 0));
+        assertThat(response.shiftEndTime()).isEqualTo(LocalTime.of(17, 0));
+        assertThat(response.shiftSeconds()).isEqualTo(8 * 3600);
+        assertThat(response.metrics().requiredNetSeconds()).isEqualTo(8 * 3600);
+        assertThat(response.metrics().breakAllowanceSeconds()).isEqualTo(3600);
+        assertThat(response.incomplete()).isFalse();
+        assertThat(response.needsReview()).isFalse();
+        assertThat(response.dayResultStatus()).isNull();
+    }
+
+    @Test
+    void todayReportsIncompleteAndNeedsReviewForTheSignedInEmployeeOnly() {
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        AttendanceSession session = activeSession(SESSION_ID, workday);
+        session.setClockOutAtUtc(null);
+        session.setAttendanceDayStatus("INCOMPLETE");
+        session.setNeedsReview(true);
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(session));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, workday))
+                .thenReturn(List.of(session));
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(schedule(true, List.of(6))));
+        when(scheduledLeaveRepository.existsScheduledOverlap(EMPLOYEE_ID, workday, workday, null))
+                .thenReturn(false);
+        when(holidayRepository.existsApplicableHoliday(EMPLOYEE_ID, workday)).thenReturn(false);
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.empty());
+
+        AttendanceResponse response = service.today(EMPLOYEE_ID);
+
+        assertThat(response.incomplete()).isTrue();
+        assertThat(response.needsReview()).isTrue();
+        verify(attendanceSessionRepository, never())
+                .findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(eq(99L), any());
+    }
+
+    @Test
+    void historyIncludesAbsentAndCalendarDaysForTheSameEmployeeOnly() {
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 3);
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(
+                EMPLOYEE_ID, from, to)).thenReturn(List.of());
+        when(scheduleManagementService.resolveForEmployeeWorkday(eq(EMPLOYEE_ID), any()))
+                .thenReturn(Optional.of(schedule(true, List.of(1, 2))));
+        when(scheduledLeaveRepository.existsScheduledOverlap(eq(EMPLOYEE_ID), any(), any(), any()))
+                .thenAnswer(invocation -> LocalDate.of(2026, 12, 2).equals(invocation.getArgument(1)));
+        when(holidayRepository.existsApplicableHoliday(eq(EMPLOYEE_ID), any())).thenReturn(false);
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 1)))
+                .thenReturn(Optional.of(dayResult(AttendanceDayStatus.ABSENT)));
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 2)))
+                .thenReturn(Optional.empty());
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 3)))
+                .thenReturn(Optional.empty());
+
+        Page<AttendanceResponse> history = service.history(EMPLOYEE_ID, from, to, PageRequest.of(0, 20));
+
+        assertThat(history.getContent()).extracting(AttendanceResponse::workday)
+                .containsExactly(LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1));
+        assertThat(history.getContent()).extracting(AttendanceResponse::dayResultStatus)
+                .containsExactly(AttendanceDayStatus.WEEKLY_OFF, AttendanceDayStatus.ON_LEAVE, AttendanceDayStatus.ABSENT);
+        assertThat(history.getContent()).extracting(AttendanceResponse::employeeId)
+                .containsOnly(EMPLOYEE_ID);
+        verify(attendanceSessionRepository, never())
+                .findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(eq(99L), any(), any());
+    }
+
+    private AttendanceDayResult dayResult(AttendanceDayStatus status) {
+        AttendanceDayResult result = new AttendanceDayResult();
+        result.setEmployee(employee);
+        result.setAttendanceStatus(status);
+        return result;
+    }
+
+    private AttendanceSession completedSession(AttendanceSession session) {
+        session.setClockOutAtUtc(LocalDateTime.of(2026, 12, 4, 20, 0));
+        return session;
+    }
+
+    private ScheduleResponse flexibleSchedule() {
+        return new ScheduleResponse(
+                18L,
+                "Flexible",
+                ScheduleType.FLEXIBLE_DAILY,
+                null,
+                null,
+                480,
+                null,
+                null,
+                null,
+                null,
+                List.of(1, 2, 3, 4, 5, 6, 7),
+                true,
+                LocalDateTime.of(2026, 1, 1, 0, 0),
+                LocalDateTime.of(2026, 1, 1, 0, 0)
+        );
     }
 
     private AttendanceSession activeSession(Long id, LocalDate workday) {
@@ -778,6 +1096,7 @@ class AttendanceManagementServiceTest {
                 null,
                 null,
                 null,
+                null,
                 workingDays,
                 active,
                 LocalDateTime.of(2026, 1, 1, 0, 0),
@@ -796,6 +1115,7 @@ class AttendanceManagementServiceTest {
                     null,
                     null,
                     graceMinutes,
+                    null,
                     workingDays,
                     true,
                     LocalDateTime.of(2026, 1, 1, 0, 0),
@@ -815,6 +1135,11 @@ class AttendanceManagementServiceTest {
                     attendanceBreakRepository,
                     employeeAccountRepository,
                     scheduleManagementService,
+                    scheduledLeaveRepository,
+                    holidayRepository,
+                    calculationService,
+                    calendarService,
+                    attendanceDayResultRepository,
                     taskTimerService,
                     auditLogService,
                     notificationService,
@@ -825,8 +1150,8 @@ class AttendanceManagementServiceTest {
             ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
             lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                     .thenReturn(Optional.of(scheduleWithGrace));
-            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(List.of());
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
                 AttendanceSession s = invocation.getArgument(0);
                 s.setId(SESSION_ID);
@@ -849,6 +1174,11 @@ class AttendanceManagementServiceTest {
                             attendanceBreakRepository,
                             employeeAccountRepository,
                             scheduleManagementService,
+                            scheduledLeaveRepository,
+                            holidayRepository,
+                            calculationService,
+                            calendarService,
+                            attendanceDayResultRepository,
                             taskTimerService,
                             auditLogService,
                             notificationService,
@@ -859,8 +1189,8 @@ class AttendanceManagementServiceTest {
                     ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
                     lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                             .thenReturn(Optional.of(scheduleWithGrace));
-                    when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                            .thenReturn(Optional.empty());
+                    when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                            .thenReturn(List.of());
                     when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
                         AttendanceSession s = invocation.getArgument(0);
                         s.setId(SESSION_ID);
@@ -883,6 +1213,11 @@ class AttendanceManagementServiceTest {
                     attendanceBreakRepository,
                     employeeAccountRepository,
                     scheduleManagementService,
+                    scheduledLeaveRepository,
+                    holidayRepository,
+                    calculationService,
+                    calendarService,
+                    attendanceDayResultRepository,
                     taskTimerService,
                     auditLogService,
                     notificationService,
@@ -893,8 +1228,8 @@ class AttendanceManagementServiceTest {
             ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
             lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                     .thenReturn(Optional.of(scheduleWithGrace));
-            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(List.of());
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
                 AttendanceSession s = invocation.getArgument(0);
                 s.setId(SESSION_ID);
@@ -922,6 +1257,11 @@ class AttendanceManagementServiceTest {
                     attendanceBreakRepository,
                     employeeAccountRepository,
                     scheduleManagementService,
+                    scheduledLeaveRepository,
+                    holidayRepository,
+                    calculationService,
+                    calendarService,
+                    attendanceDayResultRepository,
                     taskTimerService,
                     auditLogService,
                     notificationService,
@@ -932,8 +1272,8 @@ class AttendanceManagementServiceTest {
             ScheduleResponse scheduleWithGrace = scheduleWithGraceAndMinutes(10, 480, List.of(6));
             lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                     .thenReturn(Optional.of(scheduleWithGrace));
-            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(List.of());
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
                 AttendanceSession s = invocation.getArgument(0);
                 s.setId(SESSION_ID);
@@ -949,8 +1289,6 @@ class AttendanceManagementServiceTest {
         void clockInFailsWhenNoScheduleAssigned() {
             // Clock-in should fail when no schedule is assigned for the workday
             lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                    .thenReturn(Optional.empty());
-            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.clockIn(EMPLOYEE_ID))
@@ -975,8 +1313,8 @@ class AttendanceManagementServiceTest {
                     .thenReturn(Optional.empty());
                             lenient().when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
                                     .thenReturn(Optional.of(existing));
-                            lenient().when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                        .thenReturn(Optional.of(existing));
+                            lenient().when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                        .thenReturn(List.of(existing));
                             lenient().when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
             AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
@@ -1013,6 +1351,11 @@ class AttendanceManagementServiceTest {
                             attendanceBreakRepository,
                             employeeAccountRepository,
                             scheduleManagementService,
+                            scheduledLeaveRepository,
+                            holidayRepository,
+                            calculationService,
+                            calendarService,
+                            attendanceDayResultRepository,
                             taskTimerService,
                             auditLogService,
                             notificationService,
@@ -1030,8 +1373,9 @@ class AttendanceManagementServiceTest {
         }
 
         @Test
-        void evaluateAttendanceDetectsHalfDayWhenLessThanHalfShiftWorked() {
-            // Less than half of requiredMinutes IS half-day
+        void clockOutDoesNotAssignAutomaticHalfDayStatus() {
+            // Half-day classification is a pending management decision: working less
+            // than half the shift must not create a HALF_DAY status or notification.
                     AttendanceSession existing = new AttendanceSession();
                     existing.setId(SESSION_ID);
                     existing.setEmployee(employee);
@@ -1061,6 +1405,11 @@ class AttendanceManagementServiceTest {
                             attendanceBreakRepository,
                             employeeAccountRepository,
                             scheduleManagementService,
+                            scheduledLeaveRepository,
+                            holidayRepository,
+                            calculationService,
+                            calendarService,
+                            attendanceDayResultRepository,
                             taskTimerService,
                             auditLogService,
                             notificationService,
@@ -1070,7 +1419,7 @@ class AttendanceManagementServiceTest {
 
             AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
 
-            verify(notificationService).notifyEmployee(
+            verify(notificationService, never()).notifyEmployee(
                     eq(EMPLOYEE_ID),
                     eq("ATTENDANCE"),
                     eq("Half-Day Recorded"),
@@ -1105,6 +1454,11 @@ class AttendanceManagementServiceTest {
                                 attendanceBreakRepository,
                                 employeeAccountRepository,
                                 scheduleManagementService,
+                                scheduledLeaveRepository,
+                                holidayRepository,
+                                calculationService,
+                                calendarService,
+                                attendanceDayResultRepository,
                                 taskTimerService,
                                 auditLogService,
                                 notificationService,
@@ -1122,7 +1476,7 @@ class AttendanceManagementServiceTest {
                     }
 
                     @Test
-                    void clockInAtZeroMinutesLateWithGrace() {
+                    void clockInAtShiftStartIsNotLateWhenGraceIsUnset() {
                     // Clock-in at exactly scheduled start (9:00 IST) with grace 10 - NOT late
                     // UTC = 09:00 - 05:30 = 03:30Z
                     Clock clockAt = Clock.fixed(Instant.parse("2026-12-05T03:30:00Z"), ZoneOffset.of("+05:30"));
@@ -1131,6 +1485,11 @@ class AttendanceManagementServiceTest {
                     attendanceBreakRepository,
                     employeeAccountRepository,
                     scheduleManagementService,
+                    scheduledLeaveRepository,
+                    holidayRepository,
+                    calculationService,
+                    calendarService,
+                    attendanceDayResultRepository,
                     taskTimerService,
                     auditLogService,
                     notificationService,
@@ -1138,12 +1497,12 @@ class AttendanceManagementServiceTest {
                     "Asia/Kolkata"
             );
 
-            // Schedule with NO grace period specified (null) - default 10 min
+            // Schedule with NO grace period specified (null) - treated as 0 minutes
             ScheduleResponse scheduleNoGrace = scheduleWithGraceAndMinutes(null, 480, List.of(6));
             lenient().when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                     .thenReturn(Optional.of(scheduleNoGrace));
-            when(attendanceSessionRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
-                    .thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                    .thenReturn(List.of());
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
                 AttendanceSession s = invocation.getArgument(0);
                 s.setId(SESSION_ID);
@@ -1156,3 +1515,4 @@ class AttendanceManagementServiceTest {
                     verify(notificationService, never()).notifyEmployee(eq(EMPLOYEE_ID), anyString(), anyString(), anyString(), anyString());
         }
 }
+

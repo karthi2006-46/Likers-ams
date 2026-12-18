@@ -1,6 +1,40 @@
 import { apiClient } from './client'
 
 export type AttendanceState = 'NOT_STARTED' | 'WORKING' | 'ON_BREAK' | 'COMPLETED'
+export type AttendanceDayType = 'WORKING_DAY' | 'LEAVE' | 'HOLIDAY' | 'WEEKLY_OFF'
+export type AttendanceTone = 'RED' | 'GREEN' | 'YELLOW' | 'NEUTRAL'
+export type AttendanceScheduleType = 'FIXED' | 'FLEXIBLE_DAILY' | 'FLEXIBLE_WEEKLY'
+export type AttendanceDayResultStatus =
+  | 'PRESENT'
+  | 'LATE'
+  | 'HALF_DAY'
+  | 'ABSENT'
+  | 'ON_LEAVE'
+  | 'HOLIDAY'
+  | 'WEEKLY_OFF'
+  | 'NEEDS_REVIEW'
+
+export interface AttendanceMetrics {
+  loginSeconds: number
+  breakSeconds: number
+  netWorkSeconds: number
+  requiredNetSeconds: number
+  breakAllowanceSeconds: number
+  shortfallSeconds: number
+  overtimeSeconds: number
+  late: boolean
+  lateMinutes: number
+  netWorkTone: AttendanceTone
+  breakTone: AttendanceTone
+  lateTone: AttendanceTone
+  shortfallTone: AttendanceTone
+  overtimeTone: AttendanceTone
+  lateLabel: string
+  netWorkLabel: string
+  breakLabel: string
+  shortfallLabel: string
+  overtimeLabel: string
+}
 
 export interface AttendanceBreak {
   id: number
@@ -20,6 +54,15 @@ export interface AttendanceRecord {
   workedSeconds: number
   breakSeconds: number
   breaks: AttendanceBreak[]
+  dayType?: AttendanceDayType
+  metrics?: AttendanceMetrics
+  scheduleType?: AttendanceScheduleType | null
+  shiftStartTime?: string | null
+  shiftEndTime?: string | null
+  shiftSeconds?: number
+  incomplete?: boolean
+  needsReview?: boolean
+  dayResultStatus?: AttendanceDayResultStatus | null
 }
 
 export interface AttendanceHistoryPage {
@@ -28,6 +71,63 @@ export interface AttendanceHistoryPage {
   size: number
   totalElements: number
   totalPages: number
+}
+
+export interface AttendanceHistoryParams {
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export type CorrectionRequestType =
+  | 'MISSING_CLOCK_IN'
+  | 'MISSING_CLOCK_OUT'
+  | 'INCORRECT_CLOCK_IN'
+  | 'INCORRECT_CLOCK_OUT'
+  | 'INCORRECT_BREAK_START'
+  | 'INCORRECT_BREAK_END'
+  | 'INCORRECT_ATTENDANCE_DATE'
+
+export type CorrectionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED'
+
+export interface CorrectionRequest {
+  id: number
+  employeeId: number
+  attendanceSessionId: number
+  workday: string
+  type: CorrectionRequestType
+  status: CorrectionRequestStatus
+  reason: string
+  requestedClockInAtUtc: string | null
+  requestedClockOutAtUtc: string | null
+  requestedWorkday: string | null
+  breakId: number | null
+  requestedBreakStartedAtUtc: string | null
+  requestedBreakEndedAtUtc: string | null
+  requestedAtUtc: string
+  reviewedBy: number | null
+  reviewedAtUtc: string | null
+  reviewerReason: string | null
+}
+
+export interface CorrectionRequestPage {
+  content: CorrectionRequest[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+export interface CorrectionRequestInput {
+  type: CorrectionRequestType
+  reason: string
+  requestedClockInAtUtc?: string | null
+  requestedClockOutAtUtc?: string | null
+  requestedWorkday?: string | null
+  breakId?: number | null
+  requestedBreakStartedAtUtc?: string | null
+  requestedBreakEndedAtUtc?: string | null
 }
 
 export interface TeamAttendanceItem {
@@ -56,10 +156,62 @@ export async function getTodayAttendance(): Promise<AttendanceRecord> {
   return data
 }
 
-export async function getAttendanceHistory(): Promise<AttendanceHistoryPage> {
+export async function getAttendanceHistory(
+  params: AttendanceHistoryParams = {},
+): Promise<AttendanceHistoryPage> {
   const { data } = await apiClient.get<AttendanceHistoryPage>('/attendance/history', {
-    params: { page: 0, size: 31, sort: 'workday,desc' },
+    params: {
+      page: params.page ?? 0,
+      size: params.size ?? 31,
+      sort: 'workday,desc',
+      ...(params.from ? { from: params.from } : {}),
+      ...(params.to ? { to: params.to } : {}),
+    },
   })
+  return data
+}
+
+export async function listMyCorrections(): Promise<CorrectionRequestPage> {
+  const { data } = await apiClient.get<CorrectionRequestPage>('/attendance/corrections', {
+    params: { page: 0, size: 50 },
+  })
+  return data
+}
+
+export async function submitCorrection(
+  sessionId: number,
+  request: CorrectionRequestInput,
+): Promise<CorrectionRequest> {
+  const { data } = await apiClient.post<CorrectionRequest>(
+    `/attendance/${sessionId}/corrections`,
+    request,
+  )
+  return data
+}
+
+export async function cancelCorrection(requestId: number): Promise<CorrectionRequest> {
+  const { data } = await apiClient.post<CorrectionRequest>(
+    `/attendance/corrections/${requestId}/cancel`,
+  )
+  return data
+}
+
+export async function listAdminCorrections(page = 0, size = 100): Promise<CorrectionRequestPage> {
+  const { data } = await apiClient.get<CorrectionRequestPage>('/admin/attendance/corrections', {
+    params: { page, size },
+  })
+  return data
+}
+
+export async function decideAdminCorrection(
+  requestId: number,
+  decision: 'APPROVED' | 'REJECTED',
+  reason: string,
+): Promise<CorrectionRequest> {
+  const { data } = await apiClient.post<CorrectionRequest>(
+    `/admin/attendance/corrections/${requestId}/decision`,
+    { decision, reason },
+  )
   return data
 }
 
@@ -83,9 +235,9 @@ export async function endBreak(breakId: number): Promise<AttendanceRecord> {
   return data
 }
 
-export async function getTeamAttendance(): Promise<TeamAttendancePage> {
+export async function getTeamAttendance(page = 0, size = 100): Promise<TeamAttendancePage> {
   const { data } = await apiClient.get<TeamAttendancePage>('/admin/attendance/team-state', {
-    params: { page: 0, size: 100, sort: 'employeeCode,asc' },
+    params: { page, size, sort: 'employeeCode,asc' },
   })
   return data
 }

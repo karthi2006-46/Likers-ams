@@ -1,0 +1,15 @@
+# Development profile overrides. Activate with SPRING_PROFILES_ACTIVE=dev.
+# Base settings live in application.properties; use this profile for local HTTP only.
+server:
+  servlet:
+    session:
+      cookie:
+        secure: false
+        http-only: true
+        same-site: lax
+
+ams:
+  company-time-zone: ${AMS_COMPANY_TIME_ZONE:Asia/Kolkata}
+  security:
+    cors:
+      allowed-origins: ${AMS_SECURITY_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

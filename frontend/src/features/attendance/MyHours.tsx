@@ -23,10 +23,10 @@ import { formatDuration, formatShortDate, formatWorkday } from '../../lib/format
 export default function MyHours() {
   const history = useQuery({
     queryKey: ['attendance', 'history'],
-    queryFn: getAttendanceHistory,
+    queryFn: () => getAttendanceHistory(),
   })
 
-  const records = history.data?.content ?? []
+  const records = useMemo(() => history.data?.content ?? [], [history.data])
   const totals = useMemo(() => {
     const worked = records.reduce((sum, record) => sum + record.workedSeconds, 0)
     const breaks = records.reduce((sum, record) => sum + record.breakSeconds, 0)
@@ -276,3 +276,4 @@ export default function MyHours() {
     </div>
   )
 }
+
