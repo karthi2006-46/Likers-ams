@@ -34,6 +34,7 @@ export interface AttendanceMetrics {
   breakLabel: string
   shortfallLabel: string
   overtimeLabel: string
+  scheduleMissing?: boolean
 }
 
 export interface AttendanceBreak {

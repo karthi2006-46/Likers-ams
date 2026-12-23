@@ -33,6 +33,7 @@ public record AttendanceMetrics(
         String netWorkLabel,
         String breakLabel,
         String shortfallLabel,
-        String overtimeLabel
+        String overtimeLabel,
+        boolean scheduleMissing
 ) {
 }

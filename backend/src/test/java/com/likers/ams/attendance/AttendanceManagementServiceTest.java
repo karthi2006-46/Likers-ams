@@ -87,7 +87,8 @@ class AttendanceManagementServiceTest {
         employee.setRole(EmployeeRole.EMPLOYEE);
         employee.setActive(true);
         calendarService = new AttendanceCalendarService(
-                scheduleManagementService, scheduledLeaveRepository, holidayRepository);
+                scheduleManagementService, scheduledLeaveRepository, holidayRepository,
+                CLOCK, "Asia/Kolkata");
         service = new AttendanceManagementService(
                 attendanceSessionRepository,
                 attendanceBreakRepository,

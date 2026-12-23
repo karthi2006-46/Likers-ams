@@ -28,6 +28,12 @@ public class AttendanceCalculationService {
     /** Policy 4.5 overtime starts above 8 hours of net work. */
     public static final int OVERTIME_THRESHOLD_MINUTES = 480;
 
+    @org.springframework.beans.factory.annotation.Value("${ams.attendance.default-required-net-minutes:480}")
+    private int defaultRequiredNetMinutes = DEFAULT_REQUIRED_NET_MINUTES;
+
+    @org.springframework.beans.factory.annotation.Value("${ams.attendance.default-break-allowance-minutes:60}")
+    private int defaultBreakAllowanceMinutes = DEFAULT_BREAK_ALLOWANCE_MINUTES;
+
     public AttendanceMetrics calculate(
             ScheduleResponse schedule,
             AttendanceDayType dayType,
@@ -101,21 +107,22 @@ public class AttendanceCalculationService {
                 netWorkTone == AttendanceTone.GREEN ? "Required net work met" : "Below required net work",
                 breakTone == AttendanceTone.RED ? "Over break allowance" : "Within break allowance",
                 shortfallSeconds > 0 ? "Shortfall " + (shortfallSeconds / 60) + " min" : "No shortfall",
-                overtimeSeconds > 0 ? "Overtime " + (overtimeSeconds / 60) + " min" : "No overtime"
+                overtimeSeconds > 0 ? "Overtime " + (overtimeSeconds / 60) + " min" : "No overtime",
+                schedule == null
         );
     }
 
     public long requiredNetSeconds(ScheduleResponse schedule) {
         int minutes = schedule != null && schedule.requiredMinutes() != null
                 ? schedule.requiredMinutes()
-                : DEFAULT_REQUIRED_NET_MINUTES;
+                : defaultRequiredNetMinutes;
         return Duration.ofMinutes(minutes).toSeconds();
     }
 
     public long breakAllowanceSeconds(ScheduleResponse schedule) {
         int minutes = schedule != null && schedule.breakAllowanceMinutes() != null
                 ? schedule.breakAllowanceMinutes()
-                : DEFAULT_BREAK_ALLOWANCE_MINUTES;
+                : defaultBreakAllowanceMinutes;
         return Duration.ofMinutes(minutes).toSeconds();
     }
 
