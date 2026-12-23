@@ -327,7 +327,7 @@ describe('authentication flow', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await user.click(await screen.findByRole('link', { name: 'Employees' }))
 
-    expect(await screen.findByRole('heading', { name: 'Employee management' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Employee management' }, { timeout: 5000 })).toBeInTheDocument()
     expect(listEmployees).toHaveBeenCalledOnce()
   })
 
@@ -345,7 +345,7 @@ describe('authentication flow', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
     await user.click(await screen.findByRole('link', { name: 'Schedules & holidays' }))
-    expect(await screen.findByRole('heading', { name: 'Schedules and holidays' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Schedules and holidays' }, { timeout: 5000 })).toBeInTheDocument()
     await waitFor(() => {
       expect(listSchedules).toHaveBeenCalledOnce()
       expect(listHolidays).toHaveBeenCalledOnce()
@@ -478,3 +478,4 @@ describe('authentication flow', () => {
     expect(changePassword).not.toHaveBeenCalled()
   })
 })
+

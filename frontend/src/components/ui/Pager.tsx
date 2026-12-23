@@ -25,6 +25,7 @@ export function Pager({
       </p>
       <div className="flex items-center gap-2">
         <Button
+          aria-label={`Previous ${label}`}
           disabled={page <= 0}
           icon={ChevronLeft}
           onClick={() => onPageChange(page - 1)}
@@ -37,6 +38,7 @@ export function Pager({
           Page {page + 1} of {Math.max(totalPages, 1)}
         </span>
         <Button
+          aria-label={`Next ${label}`}
           disabled={page + 1 >= totalPages}
           onClick={() => onPageChange(page + 1)}
           size="sm"

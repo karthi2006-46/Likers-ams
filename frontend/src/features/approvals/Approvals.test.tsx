@@ -1,18 +1,26 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   decideAdminCorrection,
   listAdminCorrections,
   type CorrectionRequest,
 } from '../../api/attendance'
+import {
+  listAdminAttendanceReviews,
+} from '../../api/attendanceReviews'
 import { listAdminExtensionRequests } from '../../api/tasks'
 import Approvals from './Approvals'
 
 vi.mock('../../api/attendance', () => ({
   decideAdminCorrection: vi.fn(),
   listAdminCorrections: vi.fn(),
+}))
+
+vi.mock('../../api/attendanceReviews', () => ({
+  decideAttendanceExplanation: vi.fn(),
+  listAdminAttendanceReviews: vi.fn(),
 }))
 
 vi.mock('../../api/tasks', () => ({
@@ -59,6 +67,10 @@ function renderPage() {
 describe('approvals', () => {
   afterEach(cleanup)
 
+  beforeEach(() => {
+    vi.mocked(listAdminAttendanceReviews).mockResolvedValue(page([]))
+  })
+
   it('shows a loading state', () => {
     vi.mocked(listAdminCorrections).mockReturnValue(new Promise(() => {}))
     vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
@@ -104,8 +116,10 @@ describe('approvals', () => {
     renderPage()
 
     expect(await screen.findByText('Showing 1–100 of 101 correction requests')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(listAdminCorrections).toHaveBeenLastCalledWith(1))
+    await user.click(screen.getByRole('button', { name: 'Next correction requests' }))
+    await waitFor(() =>
+      expect(listAdminCorrections).toHaveBeenLastCalledWith(1, 100, 'DAILY', expect.any(String)),
+    )
   })
 
   it('approves a correction with a reason', async () => {
@@ -129,3 +143,4 @@ describe('approvals', () => {
     )
   })
 })
+

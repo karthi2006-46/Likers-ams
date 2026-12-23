@@ -40,9 +40,7 @@ import { flagAttendanceForReview } from '../../api/attendanceReviews'
 
 const LeaveManagement = lazy(() => import('../leave/LeaveManagement'))
 const Notifications = lazy(() => import('../notifications/Notifications'))
-const AttendanceReviews = lazy(() => import('../attendance/AttendanceReviews'))
 const AttendanceReports = lazy(() => import('../reports/AttendanceReports'))
-const AuditLog = lazy(() => import('../audit/AuditLog'))
 const TaskManagement = lazy(() => import('../tasks/TaskManagement'))
 
 type WorkspacePage = 'dashboard' | 'tasks' | 'task-management' | 'hours' | 'attendance' | 'team' | 'leave' | 'notifications' | 'reviews' | 'reports' | 'audit'
@@ -162,13 +160,9 @@ export default function Workspace({
             ? <Notifications />
             : page === 'leave'
                 ? <LeaveManagement role={user.role} />
-                : page === 'reviews'
-                  ? <AttendanceReviews role={user.role} />
-                  : page === 'reports'
+                : page === 'reports'
                     ? <AttendanceReports role={user.role} />
-                    : page === 'audit'
-                      ? <AuditLog />
-                      : page === 'task-management'
+                    : page === 'task-management'
                         ? <TaskManagement />
                         : user.role === 'ADMIN'
                           ? <AdminDashboard teamView={page === 'team'} />

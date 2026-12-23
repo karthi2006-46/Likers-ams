@@ -35,7 +35,7 @@ export function Topbar({
 
   const notifications = useQuery({
     queryKey: ['notifications'],
-    queryFn: listNotifications,
+    queryFn: () => listNotifications(),
   })
   const unread = useQuery({
     queryKey: ['notifications', 'unread'],

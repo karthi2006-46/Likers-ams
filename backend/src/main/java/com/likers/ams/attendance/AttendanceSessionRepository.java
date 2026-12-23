@@ -32,6 +32,9 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     Page<AttendanceSession> findByNeedsReviewTrue(Pageable pageable);
 
+    Page<AttendanceSession> findByNeedsReviewTrueAndWorkdayBetween(
+            LocalDate from, LocalDate to, Pageable pageable);
+
     Page<AttendanceSession> findByEmployee_IdAndNeedsReviewTrue(Long employeeId, Pageable pageable);
 
     Optional<AttendanceSession> findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(Long employeeId);

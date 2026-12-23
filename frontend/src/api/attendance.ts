@@ -196,9 +196,14 @@ export async function cancelCorrection(requestId: number): Promise<CorrectionReq
   return data
 }
 
-export async function listAdminCorrections(page = 0, size = 100): Promise<CorrectionRequestPage> {
+export async function listAdminCorrections(
+  page = 0,
+  size = 100,
+  period?: string,
+  date?: string,
+): Promise<CorrectionRequestPage> {
   const { data } = await apiClient.get<CorrectionRequestPage>('/admin/attendance/corrections', {
-    params: { page, size },
+    params: { page, size, ...(period ? { period } : {}), ...(date ? { date } : {}) },
   })
   return data
 }

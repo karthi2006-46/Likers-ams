@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -135,6 +136,24 @@ class ScheduleControllerContractTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"active\":false}"))
                         .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotDeleteSchedules() throws Exception {
+        mockMvc.perform(delete("/api/v1/schedules/1")
+                        .session(authenticatedSession())
+                        .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotDeleteHolidays() throws Exception {
+        mockMvc.perform(delete("/api/v1/holidays/1")
+                        .session(authenticatedSession())
+                        .with(user(new TestPrincipal(EmployeeRole.EMPLOYEE)))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -290,3 +309,4 @@ class ScheduleControllerContractTest {
         }
     }
 }
+

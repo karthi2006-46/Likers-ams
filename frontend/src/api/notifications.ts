@@ -17,9 +17,22 @@ export interface NotificationPage {
   totalPages: number
 }
 
-export async function listNotifications(): Promise<NotificationPage> {
+export async function listNotifications(params: {
+  period?: string
+  date?: string
+  read?: boolean
+  page?: number
+  size?: number
+} = {}): Promise<NotificationPage> {
   const { data } = await apiClient.get<NotificationPage>('/notifications', {
-    params: { page: 0, size: 50, sort: 'createdAtUtc,desc' },
+    params: {
+      page: params.page ?? 0,
+      size: params.size ?? 50,
+      sort: 'createdAtUtc,desc',
+      ...(params.period ? { period: params.period } : {}),
+      ...(params.date ? { date: params.date } : {}),
+      ...(params.read === undefined ? {} : { read: params.read }),
+    },
   })
   return data
 }

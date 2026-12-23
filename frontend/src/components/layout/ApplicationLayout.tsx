@@ -28,7 +28,7 @@ export function ApplicationLayout({
 
   const notifications = useQuery({
     queryKey: ['notifications'],
-    queryFn: listNotifications,
+    queryFn: () => listNotifications(),
   })
   const unreadCount =
     notifications.data?.content.filter((item) => item.readAtUtc === null).length ?? 0

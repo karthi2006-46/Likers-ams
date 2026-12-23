@@ -140,7 +140,7 @@ describe('admin dashboard', () => {
     renderPage()
 
     expect(await screen.findByText('Showing 1–100 of 101 employees')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Next employees' }))
     await waitFor(() => expect(getTeamAttendance).toHaveBeenLastCalledWith(1))
   })
 
@@ -223,3 +223,4 @@ describe('admin dashboard', () => {
     expect(screen.getByText('Breaks over limit')).toBeInTheDocument()
   })
 })
+

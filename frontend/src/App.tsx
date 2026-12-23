@@ -29,13 +29,11 @@ const EmployeeManagement = lazy(() => import('./features/employees/EmployeeManag
 const ScheduleManagement = lazy(() => import('./features/schedules/ScheduleManagement'))
 const LeaveManagement = lazy(() => import('./features/leave/LeaveManagement'))
 const TaskManagement = lazy(() => import('./features/tasks/TaskManagement'))
-const AttendanceReviews = lazy(() => import('./features/attendance/AttendanceReviews'))
 const AttendanceReports = lazy(() => import('./features/reports/AttendanceReports'))
 const PayrollReports = lazy(() => import('./features/reports/PayrollReports'))
 const Approvals = lazy(() => import('./features/approvals/Approvals'))
 const AdminWorkReports = lazy(() => import('./features/workreport/AdminWorkReports'))
 const BusinessSettings = lazy(() => import('./features/settings/BusinessSettings'))
-const AuditLog = lazy(() => import('./features/audit/AuditLog'))
 const Notifications = lazy(() => import('./features/notifications/Notifications'))
 const ProfileSettings = lazy(() => import('./features/profile/ProfileSettings'))
 
@@ -300,14 +298,6 @@ function App() {
             }
           />
           <Route
-            path="reviews"
-            element={
-              <Suspense fallback={<PageLoading label="Loading attendance reviews…" />}>
-                <AttendanceReviews role={role} />
-              </Suspense>
-            }
-          />
-          <Route
             path="reports"
             element={
               <Suspense fallback={<PageLoading label="Loading reports…" />}>
@@ -357,18 +347,6 @@ function App() {
               isAdmin ? (
                 <Suspense fallback={<PageLoading label="Loading business settings…" />}>
                   <BusinessSettings />
-                </Suspense>
-              ) : (
-                <Navigate replace to="/" />
-              )
-            }
-          />
-          <Route
-            path="audit"
-            element={
-              isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading audit history…" />}>
-                  <AuditLog />
                 </Suspense>
               ) : (
                 <Navigate replace to="/" />

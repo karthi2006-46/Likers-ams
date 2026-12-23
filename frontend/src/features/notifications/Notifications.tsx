@@ -7,6 +7,7 @@ import {
   MailOpen,
   Settings2,
 } from 'lucide-react'
+import { useState } from 'react'
 import {
   getUnreadNotificationCount,
   listNotificationPreferences,
@@ -16,22 +17,33 @@ import {
   updateNotificationPreference,
   type NotificationPreference,
 } from '../../api/notifications'
+import type { AttendanceReportPeriod } from '../../api/reports'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { DashboardStatCard } from '../../components/ui/DashboardStatCard'
+import { SelectField } from '../../components/ui/Form'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { PeriodFilter } from '../../components/ui/PeriodFilter'
 import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
 import { useToast } from '../../components/ui/Toast'
 import { responseMessage } from '../../lib/errors'
-import { formatDateTime, humanize } from '../../lib/format'
+import { formatDateTime, humanize, todayInputValue } from '../../lib/format'
 
 export default function Notifications() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const [period, setPeriod] = useState<AttendanceReportPeriod>('DAILY')
+  const [date, setDate] = useState(todayInputValue())
+  const [readFilter, setReadFilter] = useState<'UNREAD' | 'READ' | 'ALL'>('UNREAD')
   const notifications = useQuery({
-    queryKey: ['notifications'],
-    queryFn: listNotifications,
+    queryKey: ['notifications', period, date, readFilter],
+    queryFn: () =>
+      listNotifications({
+        period,
+        date,
+        read: readFilter === 'ALL' ? undefined : readFilter === 'READ',
+      }),
   })
   const unread = useQuery({
     queryKey: ['notifications', 'unread'],
@@ -138,6 +150,27 @@ export default function Notifications() {
         }
         title="Notifications"
       />
+
+      <div className="mb-5 flex flex-wrap items-end gap-4">
+        <PeriodFilter
+          date={date}
+          idPrefix="notifications"
+          onDateChange={setDate}
+          onPeriodChange={setPeriod}
+          period={period}
+        />
+        <SelectField
+          containerClassName="w-44"
+          id="notification-read-filter"
+          label="Read state"
+          onChange={(event) => setReadFilter(event.target.value as 'UNREAD' | 'READ' | 'ALL')}
+          value={readFilter}
+        >
+          <option value="UNREAD">Unread</option>
+          <option value="READ">Read</option>
+          <option value="ALL">All</option>
+        </SelectField>
+      </div>
 
       <section aria-label="Notification summary" className="mb-5 grid gap-4 sm:grid-cols-3">
         <DashboardStatCard

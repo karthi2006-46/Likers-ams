@@ -45,9 +45,20 @@ export interface AttendanceCorrectionRequest {
   reason: string
 }
 
-export async function listAdminAttendanceReviews(): Promise<AttendanceReviewPage> {
+export async function listAdminAttendanceReviews(params: {
+  page?: number
+  size?: number
+  period?: string
+  date?: string
+} = {}): Promise<AttendanceReviewPage> {
   const { data } = await apiClient.get<AttendanceReviewPage>('/admin/attendance/reviews', {
-    params: { page: 0, size: 100, sort: 'workday,desc' },
+    params: {
+      page: params.page ?? 0,
+      size: params.size ?? 100,
+      sort: 'workday,desc',
+      ...(params.period ? { period: params.period } : {}),
+      ...(params.date ? { date: params.date } : {}),
+    },
   })
   return data
 }

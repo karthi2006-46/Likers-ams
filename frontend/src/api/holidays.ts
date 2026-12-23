@@ -58,3 +58,8 @@ export async function setHolidayActive(holidayId: number, active: boolean): Prom
   const { data } = await apiClient.patch<HolidayRecord>(`/holidays/${holidayId}/active`, { active })
   return data
 }
+
+export async function deleteHoliday(holidayId: number): Promise<void> {
+  await apiClient.delete(`/holidays/${holidayId}`)
+}
+

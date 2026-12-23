@@ -128,8 +128,7 @@ public class ScheduleManagementService {
     }
 
     @Transactional
-    public ScheduleResponse setActive(Long scheduleId, boolean active, Long actorId) {
-        Schedule schedule = scheduleRepository.findByIdForUpdate(scheduleId)
+    public ScheduleResponse setActive(Long scheduleId, boolean active, Long actorId) {        Schedule schedule = scheduleRepository.findByIdForUpdate(scheduleId)
                 .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
         if (schedule.isActive() == active) {
             return toResponse(schedule);
@@ -148,6 +147,35 @@ public class ScheduleManagementService {
                 Map.of("active", active)
         );
         return toResponse(saved);
+    }
+
+    /** Soft delete: deactivates the schedule, refusing when assignments are still active. */
+    @Transactional
+    public void delete(Long scheduleId, Long actorId) {
+        Schedule schedule = scheduleRepository.findByIdForUpdate(scheduleId)
+                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        java.time.LocalDate today = java.time.LocalDate.ofInstant(
+                clock.instant(), java.time.ZoneId.of(companyTimeZone));
+        long activeAssignments = assignmentRepository.countActiveAssignments(scheduleId, today);
+        if (activeAssignments > 0) {
+            throw new ScheduleConflictException(
+                    "This schedule has " + activeAssignments
+                            + " active assignment(s). End them before deleting it.");
+        }
+        if (!schedule.isActive()) {
+            return;
+        }
+        schedule.setActive(false);
+        schedule.setUpdatedAtUtc(utcNow());
+        Schedule saved = scheduleRepository.save(schedule);
+        auditLogService.record(
+                actorId,
+                "SCHEDULE_DELETED",
+                "SCHEDULE",
+                saved.getId().toString(),
+                Map.of("active", true),
+                Map.of("active", false)
+        );
     }
 
     @Transactional

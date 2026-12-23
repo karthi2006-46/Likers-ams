@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -107,8 +108,10 @@ public class AttendanceReviewService {
     }
 
     @Transactional(readOnly = true)
-    public AttendanceReviewPageResponse listReviews(Pageable pageable) {
-        return toReviewPage(attendanceSessionRepository.findByNeedsReviewTrue(pageable));
+    public AttendanceReviewPageResponse listReviews(
+            LocalDate from, LocalDate to, Pageable pageable) {
+        return toReviewPage(attendanceSessionRepository
+                .findByNeedsReviewTrueAndWorkdayBetween(from, to, pageable));
     }
 
     @Transactional(readOnly = true)

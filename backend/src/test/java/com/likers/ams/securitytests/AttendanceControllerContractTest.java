@@ -753,5 +753,10 @@ class AttendanceControllerContractTest {
         WorkReportService workReportService() {
             return org.mockito.Mockito.mock(WorkReportService.class);
         }
+
+        @Bean
+        com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver(java.time.Clock clock) {
+            return new com.likers.ams.report.CompanyPeriodResolver(clock, "Asia/Kolkata");
+        }
     }
 }

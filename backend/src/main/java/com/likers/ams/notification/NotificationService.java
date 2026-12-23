@@ -86,8 +86,19 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public NotificationPageResponse list(Long employeeId, Pageable pageable) {
-        Page<Notification> notifications =
-                notificationRepository.findByEmployeeIdOrderByCreatedAtUtcDescIdDesc(employeeId, pageable);
+        return list(employeeId, null, null, null, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationPageResponse list(
+            Long employeeId,
+            LocalDateTime fromUtc,
+            LocalDateTime toUtcExclusive,
+            Boolean read,
+            Pageable pageable
+    ) {
+        Page<Notification> notifications = notificationRepository.searchOwn(
+                employeeId, fromUtc, toUtcExclusive, read, pageable);
         return new NotificationPageResponse(
                 notifications.getContent().stream().map(this::toResponse).toList(),
                 notifications.getNumber(),

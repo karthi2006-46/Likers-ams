@@ -102,3 +102,8 @@ export async function closeScheduleAssignment(
   )
   return data
 }
+
+export async function deleteSchedule(scheduleId: number): Promise<void> {
+  await apiClient.delete(`/schedules/${scheduleId}`)
+}
+

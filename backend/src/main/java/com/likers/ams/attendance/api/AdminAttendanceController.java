@@ -37,15 +37,18 @@ public class AdminAttendanceController {
     private final AttendanceManagementService attendanceManagementService;
     private final AttendanceReviewService attendanceReviewService;
     private final AttendanceCorrectionRequestService correctionRequestService;
+    private final com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver;
 
     public AdminAttendanceController(
             AttendanceManagementService attendanceManagementService,
             AttendanceReviewService attendanceReviewService,
-            AttendanceCorrectionRequestService correctionRequestService
+            AttendanceCorrectionRequestService correctionRequestService,
+            com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver
     ) {
         this.attendanceManagementService = attendanceManagementService;
         this.attendanceReviewService = attendanceReviewService;
         this.correctionRequestService = correctionRequestService;
+        this.companyPeriodResolver = companyPeriodResolver;
     }
 
     @GetMapping("/team-state")
@@ -69,12 +72,19 @@ public class AdminAttendanceController {
 
     @GetMapping("/reviews")
     public AttendanceReviewPageResponse reviews(
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            com.likers.ams.report.AttendanceReportPeriod period,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate date,
             @PageableDefault(size = 20, sort = "workday", direction = Sort.Direction.DESC) Pageable pageable
     ) {
         if (pageable.getSort().stream().anyMatch(order -> !REVIEW_SORT_FIELDS.contains(order.getProperty()))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported attendance review sort field.");
         }
-        return attendanceReviewService.listReviews(PageRequest.of(
+        var range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        return attendanceReviewService.listReviews(range.from(), range.to(), PageRequest.of(
                 pageable.getPageNumber(),
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 pageable.getSort()
@@ -110,6 +120,11 @@ public class AdminAttendanceController {
 
     @GetMapping("/corrections")
     public CorrectionRequestPageResponse correctionRequests(
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            com.likers.ams.report.AttendanceReportPeriod period,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate date,
             @PageableDefault(size = 20) Pageable pageable
     ) {
         Pageable bounded = PageRequest.of(
@@ -117,7 +132,10 @@ public class AdminAttendanceController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 Sort.by(Sort.Direction.DESC, "requestedAtUtc")
         );
-        return CorrectionRequestPageResponse.from(correctionRequestService.adminList(bounded));
+        var range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        return CorrectionRequestPageResponse.from(correctionRequestService.adminList(
+                range.fromUtcInclusive(), range.toUtcExclusive(), bounded));
     }
 
     @PostMapping("/corrections/{requestId}/decision")

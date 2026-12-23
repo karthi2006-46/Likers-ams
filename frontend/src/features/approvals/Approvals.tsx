@@ -13,10 +13,16 @@ import {
   type CorrectionRequest,
 } from '../../api/attendance'
 import {
+  decideAttendanceExplanation,
+  listAdminAttendanceReviews,
+  type AttendanceReviewItem,
+} from '../../api/attendanceReviews'
+import {
   decideExtensionRequest,
   listAdminExtensionRequests,
   type TaskExtension,
 } from '../../api/tasks'
+import type { AttendanceReportPeriod } from '../../api/reports'
 import { StatusBadge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
@@ -24,11 +30,12 @@ import { TextInput, TextareaField } from '../../components/ui/Form'
 import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pager } from '../../components/ui/Pager'
+import { PeriodFilter } from '../../components/ui/PeriodFilter'
 import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
 import { Tabs, TabPanel } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/Toast'
 import { responseMessage } from '../../lib/errors'
-import { formatDateTime, formatWorkday } from '../../lib/format'
+import { formatDateTime, formatWorkday, todayInputValue } from '../../lib/format'
 
 const correctionTypeLabels: Record<string, string> = {
   MISSING_CLOCK_IN: 'Missing sign-in',
@@ -42,13 +49,27 @@ const correctionTypeLabels: Record<string, string> = {
 
 type DecisionTarget =
   | { kind: 'correction'; item: CorrectionRequest }
+  | { kind: 'explanation'; item: AttendanceReviewItem }
   | { kind: 'extension'; item: TaskExtension }
+
+type CorrectionRow = {
+  id: string
+  typeLabel: string
+  workday: string
+  status: string
+  reason: string
+  requestedAt: string
+  target: Extract<DecisionTarget, { kind: 'correction' | 'explanation' }>
+}
 
 export default function Approvals() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const [tab, setTab] = useState<'corrections' | 'extensions'>('corrections')
+  const [period, setPeriod] = useState<AttendanceReportPeriod>('DAILY')
+  const [date, setDate] = useState(todayInputValue())
   const [correctionPage, setCorrectionPage] = useState(0)
+  const [reviewPage, setReviewPage] = useState(0)
   const [extensionPage, setExtensionPage] = useState(0)
   const [target, setTarget] = useState<DecisionTarget | null>(null)
   const [decision, setDecision] = useState<'APPROVED' | 'REJECTED'>('APPROVED')
@@ -57,8 +78,12 @@ export default function Approvals() {
   const [formError, setFormError] = useState<string | null>(null)
 
   const corrections = useQuery({
-    queryKey: ['approvals', 'corrections', correctionPage],
-    queryFn: () => listAdminCorrections(correctionPage),
+    queryKey: ['approvals', 'corrections', period, date, correctionPage],
+    queryFn: () => listAdminCorrections(correctionPage, 100, period, date),
+  })
+  const reviews = useQuery({
+    queryKey: ['approvals', 'reviews', period, date, reviewPage],
+    queryFn: () => listAdminAttendanceReviews({ period, date, page: reviewPage, size: 100 }),
   })
   const extensions = useQuery({
     queryKey: ['approvals', 'extensions', extensionPage],
@@ -69,6 +94,14 @@ export default function Approvals() {
       if (!target) throw new Error('Nothing is selected.')
       if (target.kind === 'correction') {
         return decideAdminCorrection(target.item.id, decision, reason)
+      }
+      if (target.kind === 'explanation') {
+        if (!target.item.explanation) throw new Error('No explanation is available.')
+        return decideAttendanceExplanation(
+          target.item.explanation.id,
+          decision === 'APPROVED' ? 'ACCEPTED' : 'REJECTED',
+          reason,
+        )
       }
       return decideExtensionRequest(target.item.id, {
         decision,
@@ -102,10 +135,10 @@ export default function Approvals() {
     setFormError(null)
   }
 
-  if (corrections.isPending || extensions.isPending) {
+  if (corrections.isPending || reviews.isPending || extensions.isPending) {
     return <PageLoading label="Loading approvals…" />
   }
-  if (corrections.isError || extensions.isError) {
+  if (corrections.isError || reviews.isError || extensions.isError) {
     return (
       <div>
         <PageHeader
@@ -117,6 +150,7 @@ export default function Approvals() {
           description="Approvals could not be loaded. Check your connection and try again."
           onRetry={() => {
             void corrections.refetch()
+            void reviews.refetch()
             void extensions.refetch()
           }}
           title="Approvals unavailable"
@@ -126,8 +160,35 @@ export default function Approvals() {
   }
 
   const correctionItems = corrections.data?.content ?? []
+  const reviewItems = reviews.data?.content ?? []
   const extensionItems = extensions.data?.content ?? []
-  const pendingCorrections = correctionItems.filter((item) => item.status === 'PENDING')
+  const correctionRows: CorrectionRow[] = [
+    ...correctionItems.map((item) => ({
+      id: `correction-${item.id}`,
+      typeLabel: 'Correction request',
+      workday: item.workday,
+      status: item.status,
+      reason: item.reason,
+      requestedAt: item.requestedAtUtc,
+      target: { kind: 'correction' as const, item },
+    })),
+    ...reviewItems
+      .filter((item) => item.explanation)
+      .map((item) => ({
+        id: `explanation-${item.explanation!.id}`,
+        typeLabel: 'Explanation review',
+        workday: item.workday,
+        status: item.explanation!.decision,
+        reason: item.explanation!.reason,
+        requestedAt: item.explanation!.createdAtUtc,
+        target: { kind: 'explanation' as const, item },
+      })),
+  ].sort((left, right) => {
+    const pending = (status: string) => (status === 'PENDING' ? 0 : 1)
+    return pending(left.status) - pending(right.status)
+      || right.requestedAt.localeCompare(left.requestedAt)
+  })
+  const pendingCorrections = correctionRows.filter((item) => item.status === 'PENDING')
   const pendingExtensions = extensionItems.filter((item) => item.status === 'PENDING')
 
   return (
@@ -147,6 +208,24 @@ export default function Approvals() {
         ]}
         value={tab}
       />
+
+      <div className="mt-4">
+        <PeriodFilter
+          date={date}
+          idPrefix="approvals"
+          onDateChange={(value) => {
+            setDate(value)
+            setCorrectionPage(0)
+            setReviewPage(0)
+          }}
+          onPeriodChange={(value) => {
+            setPeriod(value)
+            setCorrectionPage(0)
+            setReviewPage(0)
+          }}
+          period={period}
+        />
+      </div>
 
       <TabPanel id="corrections">
         {tab === 'corrections' && (
@@ -220,6 +299,68 @@ export default function Approvals() {
                 </Card>
               ))
             )}
+          </div>
+        )}
+        {tab === 'corrections' && (
+          <div className="mt-4 space-y-3">
+            <h3 className="text-[13px] font-semibold text-ink">
+              Explanation reviews ({reviewItems.filter((item) => item.explanation).length})
+            </h3>
+            {reviewItems.filter((item) => item.explanation).length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-[13px] text-muted">
+                No explanation reviews in this period.
+              </p>
+            ) : (
+              reviewItems
+                .filter((item) => item.explanation)
+                .map((item) => (
+                  <Card key={`explanation-${item.explanation!.id}`}>
+                    <CardHeader
+                      action={<StatusBadge status={item.explanation!.decision} />}
+                      description={`Explanation review · ${formatWorkday(item.workday)} · ${formatDateTime(item.explanation!.createdAtUtc)}`}
+                      icon={Clock3}
+                      title={item.employeeName}
+                    />
+                    <CardBody className="space-y-3">
+                      <p className="text-[13px] leading-5 text-slate-600">
+                        {item.explanation!.reason}
+                      </p>
+                      {item.explanation!.decision === 'PENDING' && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            icon={CheckCircle2}
+                            onClick={() =>
+                              openDecision({ kind: 'explanation', item }, 'APPROVED')
+                            }
+                            size="sm"
+                            variant="success"
+                          >
+                            Accept
+                          </Button>
+                          <Button
+                            icon={XCircle}
+                            onClick={() =>
+                              openDecision({ kind: 'explanation', item }, 'REJECTED')
+                            }
+                            size="sm"
+                            variant="danger"
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      )}
+                    </CardBody>
+                  </Card>
+                ))
+            )}
+            <Pager
+              label="explanation reviews"
+              onPageChange={setReviewPage}
+              page={reviews.data?.page ?? 0}
+              size={reviews.data?.size ?? 100}
+              totalElements={reviews.data?.totalElements ?? 0}
+              totalPages={reviews.data?.totalPages ?? 0}
+            />
           </div>
         )}
         {tab === 'corrections' && (
@@ -305,7 +446,9 @@ export default function Approvals() {
           target
             ? target.kind === 'correction'
               ? `Correction #${target.item.id}`
-              : `Extension #${target.item.id}`
+              : target.kind === 'explanation'
+                ? `Explanation review for ${target.item.employeeName}`
+                : `Extension #${target.item.id}`
             : undefined
         }
         footer={

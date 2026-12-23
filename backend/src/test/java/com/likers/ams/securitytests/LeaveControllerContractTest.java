@@ -164,7 +164,7 @@ class LeaveControllerContractTest {
 
     @Test
     void notificationListIsScopedToAuthenticatedEmployee() throws Exception {
-        when(notificationService.list(eq(EMPLOYEE_ID), any()))
+        when(notificationService.list(eq(EMPLOYEE_ID), any(), any(), any(), any()))
                 .thenReturn(new NotificationPageResponse(List.of(), 0, 20, 0, 0));
 
         mockMvc.perform(get("/api/v1/notifications")
@@ -173,7 +173,7 @@ class LeaveControllerContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isArray());
 
-        verify(notificationService).list(eq(EMPLOYEE_ID), any());
+        verify(notificationService).list(eq(EMPLOYEE_ID), any(), any(), any(), any());
     }
 
     private AccountPrincipal employeePrincipal() {
@@ -230,6 +230,11 @@ class LeaveControllerContractTest {
         @Bean
         NotificationService notificationService() {
             return org.mockito.Mockito.mock(NotificationService.class);
+        }
+
+        @Bean
+        com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver(java.time.Clock clock) {
+            return new com.likers.ams.report.CompanyPeriodResolver(clock, "Asia/Kolkata");
         }
     }
 }

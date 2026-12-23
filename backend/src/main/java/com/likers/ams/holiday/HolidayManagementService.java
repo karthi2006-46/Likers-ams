@@ -123,6 +123,27 @@ public class HolidayManagementService {
         return toResponse(saved);
     }
 
+    /** Soft delete: the holiday is deactivated and keeps its scopes and history. */
+    @Transactional
+    public void delete(Long holidayId, Long actorId) {
+        Holiday holiday = holidayRepository.findByIdForUpdate(holidayId)
+                .orElseThrow(() -> new HolidayNotFoundException(holidayId));
+        if (!holiday.isActive()) {
+            return;
+        }
+        holiday.setActive(false);
+        holiday.setUpdatedAtUtc(utcNow());
+        Holiday saved = holidayRepository.save(holiday);
+        auditLogService.record(
+                actorId,
+                "HOLIDAY_DELETED",
+                "HOLIDAY",
+                saved.getId().toString(),
+                Map.of("active", true),
+                Map.of("active", false)
+        );
+    }
+
     private List<EmployeeAccount> resolveScope(HolidayRequest request) {
         if (request.name() == null || request.name().isBlank()
                 || request.holidayType() == null || request.holidayType().isBlank()) {

@@ -134,8 +134,8 @@ export default function TeamAttendance() {
       <PageHeader
         actions={
           <>
-            <LinkButton icon={ShieldCheck} to="/reviews" variant="secondary">
-              Review queue
+            <LinkButton icon={ShieldCheck} to="/approvals" variant="secondary">
+              Approvals
             </LinkButton>
             <LinkButton icon={ClipboardList} to="/reports" variant="primary">
               Attendance report
@@ -191,10 +191,10 @@ export default function TeamAttendance() {
           action={
             <Link
               className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
-              to="/reviews"
+              to="/approvals"
             >
               <SearchCheck aria-hidden="true" className="size-3.5" />
-              Open review queue
+              Open approvals
             </Link>
           }
           description="Search the live roster and narrow by attendance state."
@@ -385,3 +385,5 @@ export default function TeamAttendance() {
     </div>
   )
 }
+
+

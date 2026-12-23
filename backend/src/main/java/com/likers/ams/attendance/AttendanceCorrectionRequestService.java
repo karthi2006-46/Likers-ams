@@ -129,8 +129,12 @@ public class AttendanceCorrectionRequestService {
     }
 
     @Transactional(readOnly = true)
-    public Page<CorrectionRequestResponse> adminList(Pageable pageable) {
-        return requestRepository.findAllByOrderByRequestedAtUtcDesc(pageable)
+    public Page<CorrectionRequestResponse> adminList(
+            LocalDateTime fromUtc,
+            LocalDateTime toUtcExclusive,
+            Pageable pageable
+    ) {
+        return requestRepository.findAdminInRange(fromUtc, toUtcExclusive, pageable)
                 .map(CorrectionRequestResponse::from);
     }
 

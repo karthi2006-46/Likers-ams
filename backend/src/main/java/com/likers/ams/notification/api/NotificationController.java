@@ -25,14 +25,25 @@ import java.util.List;
 public class NotificationController {
     private static final int MAX_PAGE_SIZE = 100;
     private final NotificationService notificationService;
+    private final com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver;
 
-    public NotificationController(NotificationService notificationService) {
+    public NotificationController(
+            NotificationService notificationService,
+            com.likers.ams.report.CompanyPeriodResolver companyPeriodResolver
+    ) {
         this.notificationService = notificationService;
+        this.companyPeriodResolver = companyPeriodResolver;
     }
 
     @GetMapping
     public NotificationPageResponse list(
             @AuthenticationPrincipal AccountPrincipal employee,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            com.likers.ams.report.AttendanceReportPeriod period,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate date,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Boolean read,
             @PageableDefault(size = 20, sort = "createdAtUtc", direction = Sort.Direction.DESC)
             Pageable pageable
     ) {
@@ -41,7 +52,15 @@ public class NotificationController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 Sort.unsorted()
         );
-        return notificationService.list(employee.getEmployeeId(), bounded);
+        var range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        return notificationService.list(
+                employee.getEmployeeId(),
+                range.fromUtcInclusive(),
+                range.toUtcExclusive(),
+                read,
+                bounded
+        );
     }
 
     @PatchMapping("/{notificationId}/read")

@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -83,6 +84,15 @@ public class ScheduleController {
     @GetMapping("/{scheduleId}/assignments")
     public java.util.List<ScheduleAssignmentResponse> listAssignments(@PathVariable Long scheduleId) {
         return scheduleManagementService.listAssignments(scheduleId);
+    }
+
+    @DeleteMapping("/{scheduleId}")
+    public ResponseEntity<Void> delete(
+            @PathVariable Long scheduleId,
+            @AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        scheduleManagementService.delete(scheduleId, actor.getEmployeeId());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{scheduleId}/assignments")

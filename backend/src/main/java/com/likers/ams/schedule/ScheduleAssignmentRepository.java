@@ -43,4 +43,14 @@ public interface ScheduleAssignmentRepository extends JpaRepository<ScheduleAssi
     Optional<ScheduleAssignment> findByIdForUpdate(@Param("id") Long id);
 
     boolean existsBySchedule_Id(Long scheduleId);
+
+    @Query("""
+            select count(assignment) from ScheduleAssignment assignment
+            where assignment.schedule.id = :scheduleId
+              and (assignment.effectiveTo is null or assignment.effectiveTo >= :today)
+            """)
+    long countActiveAssignments(
+            @Param("scheduleId") Long scheduleId,
+            @Param("today") LocalDate today
+    );
 }

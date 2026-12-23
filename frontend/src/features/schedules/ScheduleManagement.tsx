@@ -11,6 +11,7 @@ import {
   assignSchedule,
   closeScheduleAssignment,
   createSchedule,
+  deleteSchedule,
   listScheduleAssignments,
   listSchedules,
   setScheduleActive,
@@ -22,6 +23,7 @@ import {
 } from '../../api/schedules'
 import {
   createHoliday,
+  deleteHoliday,
   listHolidays,
   setHolidayActive,
   updateHoliday,
@@ -44,6 +46,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { EmptyState, PageLoading } from '../../components/ui/States'
 import { Tabs } from '../../components/ui/Tabs'
 import { Modal } from '../../components/ui/Modal'
+import { ConfirmationDialog } from '../../components/ui/Modal'
 import { formatMonth, formatScheduleTime } from '../../lib/format'
 import { responseMessage } from '../../lib/errors'
 
@@ -102,6 +105,10 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
   const [effectiveTo, setEffectiveTo] = useState('')
   const [endDates, setEndDates] = useState<Record<number, string>>({})
   const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<
+    { kind: 'schedule' | 'holiday'; id: number; name: string } | null
+  >(null)
+  const [deleting, setDeleting] = useState(false)
 
   async function fetchManagementData() {
     return Promise.all([
@@ -266,6 +273,27 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
     }
   }
 
+  async function confirmDelete() {
+    if (!deleteTarget) return
+    setDeleting(true)
+    setError(null)
+    try {
+      if (deleteTarget.kind === 'schedule') {
+        await deleteSchedule(deleteTarget.id)
+        setNotice(`Schedule “${deleteTarget.name}” deleted.`)
+      } else {
+        await deleteHoliday(deleteTarget.id)
+        setNotice(`Holiday “${deleteTarget.name}” deleted.`)
+      }
+      setDeleteTarget(null)
+      await loadData()
+    } catch (deleteError) {
+      setError(responseMessage(deleteError, 'The item could not be deleted.'))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   function startScheduleEdit(schedule: ScheduleRecord) {
     setCreatingSchedule(false)
     setEditingSchedule(schedule)
@@ -425,6 +453,15 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                       >
                         {schedule.active ? 'Deactivate' : 'Activate'}
                       </Button>
+                      <Button
+                        onClick={() =>
+                          setDeleteTarget({ kind: 'schedule', id: schedule.id, name: schedule.name })
+                        }
+                        size="sm"
+                        variant="ghost"
+                      >
+                        Delete
+                      </Button>
                     </div>
                   </CardBody>
                 </Card>
@@ -539,6 +576,15 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                                 variant="ghost"
                               >
                                 {holiday.active ? 'Deactivate' : 'Activate'}
+                              </Button>
+                              <Button
+                                onClick={() =>
+                                  setDeleteTarget({ kind: 'holiday', id: holiday.id, name: holiday.name })
+                                }
+                                size="sm"
+                                variant="ghost"
+                              >
+                                Delete
                               </Button>
                             </div>
                           </td>
@@ -731,6 +777,19 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
           />
         )}
       </Modal>
+      <ConfirmationDialog
+        confirmLabel="Delete"
+        description={
+          deleteTarget
+            ? `“${deleteTarget.name}” will be deactivated (soft delete) and disappear from pickers. Past records keep their meaning.`
+            : undefined
+        }
+        isLoading={deleting}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+        open={deleteTarget !== null}
+        title={`Delete ${deleteTarget?.kind ?? 'item'}?`}
+      />
     </div>
   )
 }
