@@ -118,6 +118,49 @@ class TaskExtensionServiceTest {
     }
 
     @Test
+    void requestIsRejectedWhileWaitingForAdminCheck() {
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+
+        assertThatThrownBy(() -> service.request(
+                EMPLOYEE_ID, ASSIGNMENT_ID, new TaskExtensionSubmission(3, "Waiting")))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("waiting for the admin check");
+
+        verify(requestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void requestIsRejectedWhenAssignmentIsCompleted() {
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 10, 0));
+
+        assertThatThrownBy(() -> service.request(
+                EMPLOYEE_ID, ASSIGNMENT_ID, new TaskExtensionSubmission(3, "Completed")))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("completed");
+
+        verify(requestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void approvalIsRejectedWhenAssignmentIsCompleted() {
+        TaskExtensionRequest request = pendingRequest();
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 10, 0));
+        when(requestRepository.findByIdForUpdate(REQUEST_ID)).thenReturn(Optional.of(request));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.decide(
+                ADMIN_ID,
+                REQUEST_ID,
+                new TaskExtensionDecisionRequest(TaskExtensionStatus.APPROVED, 1, "Approved")))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("already closed");
+
+        verify(taskAssignmentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void anotherEmployeesAssignmentIsNotVisible() {
         EmployeeAccount other = account(99L, EmployeeRole.EMPLOYEE);
         when(employeeAccountRepository.findByIdForUpdate(99L)).thenReturn(Optional.of(other));

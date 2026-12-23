@@ -55,6 +55,18 @@ public class TaskAssignment {
     @Column(name = "updated_at_utc", nullable = false)
     private LocalDateTime updatedAtUtc;
 
+    /** Set by an Admin when the submitted work is accepted; null while awaiting the Admin check. */
+    @Column(name = "completed_at_utc")
+    private LocalDateTime completedAtUtc;
+
+    /** Nullable on purpose: rows backfilled by V2 have no recorded Admin. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "completed_by")
+    private EmployeeAccount completedBy;
+
+    @Column(name = "admin_note", length = 1000)
+    private String adminNote;
+
     public Long getId() {
         return id;
     }
@@ -133,5 +145,39 @@ public class TaskAssignment {
 
     public void setUpdatedAtUtc(LocalDateTime updatedAtUtc) {
         this.updatedAtUtc = updatedAtUtc;
+    }
+
+    public LocalDateTime getCompletedAtUtc() {
+        return completedAtUtc;
+    }
+
+    public void setCompletedAtUtc(LocalDateTime completedAtUtc) {
+        this.completedAtUtc = completedAtUtc;
+    }
+
+    public EmployeeAccount getCompletedBy() {
+        return completedBy;
+    }
+
+    public void setCompletedBy(EmployeeAccount completedBy) {
+        this.completedBy = completedBy;
+    }
+
+    public String getAdminNote() {
+        return adminNote;
+    }
+
+    public void setAdminNote(String adminNote) {
+        this.adminNote = adminNote;
+    }
+
+    /** Completed means an Admin accepted the work; backfilled legacy DONE rows count too. */
+    public boolean isCompleted() {
+        return completedAtUtc != null;
+    }
+
+    /** DONE without completed_at_utc: the employee submitted it and the Admin has not decided yet. */
+    public boolean isAwaitingAdminCheck() {
+        return status == TaskAssignmentStatus.DONE && completedAtUtc == null;
     }
 }

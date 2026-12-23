@@ -75,13 +75,18 @@ public class TaskTimerService {
         if (!assignment.getEmployee().getId().equals(employeeId)) {
             throw new TaskNotFoundException(taskAssignmentId);
         }
+        if (assignment.isCompleted()) {
+            throw new TaskConflictException("This task assignment is already completed.");
+        }
+        if (assignment.isAwaitingAdminCheck()) {
+            throw new TaskConflictException("This task is waiting for the admin check.");
+        }
         Task task = taskRepository.findByIdForUpdate(assignment.getTask().getId())
                 .orElseThrow(() -> new TaskNotFoundException(assignment.getTask().getId()));
         if (task.isArchived()) {
             throw new TaskConflictException("An archived task cannot be timed.");
         }
-        if (assignment.getStatus() == TaskAssignmentStatus.DONE
-                || assignment.getStatus() == TaskAssignmentStatus.CANCELLED
+        if (assignment.getStatus() == TaskAssignmentStatus.CANCELLED
                 || assignment.getStatus() == TaskAssignmentStatus.BLOCKED
                 || assignment.getStatus() == TaskAssignmentStatus.ON_HOLD) {
             throw new TaskConflictException("This task assignment is not available for timing.");
@@ -150,6 +155,9 @@ public class TaskTimerService {
         TaskTimer timer = taskTimerRepository.findByIdAndEmployee_Id(timerId, employeeId)
                 .filter(value -> value.getEndedAtUtc() == null)
                 .orElseThrow(() -> new TaskNotFoundException(timerId));
+        if (timer.getTaskAssignment().isCompleted()) {
+            throw new TaskConflictException("This task assignment is already completed.");
+        }
         if (!timer.getAttendanceSession().getId().equals(session.getId())
                 || !activeTimer.getAttendanceSession().getId().equals(session.getId())) {
             throw new TaskConflictException("The active task timer belongs to another attendance session.");

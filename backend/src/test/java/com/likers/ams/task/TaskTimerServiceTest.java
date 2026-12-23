@@ -165,6 +165,90 @@ class TaskTimerServiceTest {
     }
 
     @Test
+    void timerCannotStartWhileWaitingForAdminCheck() {
+        stubStartAccess();
+        stubNoActiveBreak();
+        stubNoActiveTimer();
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.start(EMPLOYEE_ID, ASSIGNMENT_ID))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("waiting for the admin check");
+
+        verify(taskTimerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void timerCannotStartWhenAssignmentIsCompleted() {
+        stubStartAccess();
+        stubNoActiveBreak();
+        stubNoActiveTimer();
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.start(EMPLOYEE_ID, ASSIGNMENT_ID))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("already completed");
+
+        verify(taskTimerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void employeeCannotStartAnotherEmployeesAssignment() {
+        stubStartAccess();
+        stubNoActiveBreak();
+        stubNoActiveTimer();
+        TaskAssignment other = new TaskAssignment();
+        other.setId(ASSIGNMENT_ID);
+        EmployeeAccount otherEmployee = new EmployeeAccount();
+        otherEmployee.setId(99L);
+        other.setEmployee(otherEmployee);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(other));
+
+        assertThatThrownBy(() -> service.start(EMPLOYEE_ID, ASSIGNMENT_ID))
+                .isInstanceOf(TaskNotFoundException.class);
+
+        verify(taskTimerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void stopIsRejectedWhenAssignmentIsCompleted() {
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(session));
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        TaskTimer timer = activeTimer(501L);
+        when(taskTimerRepository.findByIdAndEmployee_Id(501L, EMPLOYEE_ID)).thenReturn(Optional.of(timer));
+        when(taskTimerRepository.findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(timer));
+
+        assertThatThrownBy(() -> service.stop(EMPLOYEE_ID, 501L))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("already completed");
+
+        verify(taskTimerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void employeeCannotStopAnotherEmployeesTimer() {
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(session));
+        TaskTimer ownTimer = activeTimer(501L);
+        when(taskTimerRepository.findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(ownTimer));
+
+        assertThatThrownBy(() -> service.stop(EMPLOYEE_ID, 502L))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("not active");
+
+        verify(taskTimerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void manualStopEndsTheActiveIntervalWithManualReason() {
         when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
         when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))

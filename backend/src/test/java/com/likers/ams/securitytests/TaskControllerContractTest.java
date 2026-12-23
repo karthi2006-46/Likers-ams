@@ -296,6 +296,54 @@ class TaskControllerContractTest {
     }
 
     @Test
+    void employeeCannotCompleteOrSendBackAssignments() throws Exception {
+        mockMvc.perform(post("/api/v1/tasks/assignments/901/complete")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.EMPLOYEE)))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/tasks/assignments/901/send-back")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.EMPLOYEE)))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminNote\":\"Please redo\"}"))
+                .andExpect(status().isForbidden());
+
+        verify(taskManagementService, never()).completeAssignment(any(), any());
+        verify(taskManagementService, never()).sendBackAssignment(any(), any(), any());
+    }
+
+    @Test
+    void adminCanCompleteAndSendBackAssignments() throws Exception {
+        when(taskManagementService.completeAssignment(901L, ADMIN_ID))
+                .thenReturn(completedAssignmentResponse());
+        when(taskManagementService.sendBackAssignment(901L, "Please redo", ADMIN_ID))
+                .thenReturn(sentBackAssignmentResponse());
+
+        mockMvc.perform(post("/api/v1/tasks/assignments/901/complete")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DONE"))
+                .andExpect(jsonPath("$.completedAtUtc").value("2026-12-05T20:00:00"))
+                .andExpect(jsonPath("$.completedBy").value(ADMIN_ID));
+
+        mockMvc.perform(post("/api/v1/tasks/assignments/901/send-back")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminNote\":\"Please redo\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("TODO"))
+                .andExpect(jsonPath("$.adminNote").value("Please redo"))
+                .andExpect(jsonPath("$.completedAtUtc").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
     void employeeCanStartTaskTimerWithCsrfProtection() throws Exception {
         when(taskTimerService.start(EMPLOYEE_ID, 901L)).thenReturn(new TaskTimerResponse(
                 501L,
@@ -511,7 +559,60 @@ class TaskControllerContractTest {
                 LocalDateTime.parse("2026-12-05T19:00:00"),
                 null,
                 false,
-                0
+                0,
+                null,
+                null,
+                null
+        );
+    }
+
+    private TaskAssignmentResponse completedAssignmentResponse() {
+        return new TaskAssignmentResponse(
+                901L,
+                12L,
+                "Prepare release notes",
+                null,
+                null,
+                TaskPriority.MEDIUM,
+                null,
+                EMPLOYEE_ID,
+                "Test User",
+                java.time.LocalDate.of(2026, 12, 5),
+                TaskAssignmentStatus.DONE,
+                ADMIN_ID,
+                LocalDateTime.parse("2026-12-05T19:00:00"),
+                LocalDateTime.parse("2026-12-05T20:00:00"),
+                null,
+                false,
+                1800,
+                LocalDateTime.parse("2026-12-05T20:00:00"),
+                ADMIN_ID,
+                null
+        );
+    }
+
+    private TaskAssignmentResponse sentBackAssignmentResponse() {
+        return new TaskAssignmentResponse(
+                901L,
+                12L,
+                "Prepare release notes",
+                null,
+                null,
+                TaskPriority.MEDIUM,
+                null,
+                EMPLOYEE_ID,
+                "Test User",
+                java.time.LocalDate.of(2026, 12, 5),
+                TaskAssignmentStatus.TODO,
+                ADMIN_ID,
+                LocalDateTime.parse("2026-12-05T19:00:00"),
+                LocalDateTime.parse("2026-12-05T20:00:00"),
+                null,
+                false,
+                1800,
+                null,
+                null,
+                "Please redo"
         );
     }
 

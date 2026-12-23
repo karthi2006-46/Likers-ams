@@ -350,6 +350,206 @@ class TaskManagementServiceTest {
         );
     }
 
+    @Test
+    void employeeMarkingDoneStopsRunningTimerAndWaitsForAdminCheck() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        TaskTimer runningTimer = new TaskTimer();
+        runningTimer.setId(501L);
+        runningTimer.setTaskAssignment(assignment);
+        runningTimer.setEmployee(employee);
+        runningTimer.setStartedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 30));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(ASSIGNMENT_ID))
+                .thenReturn(List.of(runningTimer));
+        when(taskTimerRepository.saveAndFlush(runningTimer)).thenReturn(runningTimer);
+        when(taskAssignmentRepository.save(assignment)).thenReturn(assignment);
+        when(employeeAccountRepository.findByRoleAndActiveTrue(eq(EmployeeRole.ADMIN), any()))
+                .thenReturn(new PageImpl<>(List.of(admin)));
+
+        TaskAssignmentResponse response = service.changeStatus(
+                ASSIGNMENT_ID,
+                TaskAssignmentStatus.DONE,
+                EMPLOYEE_ID,
+                EmployeeRole.EMPLOYEE
+        );
+
+        assertThat(response.status()).isEqualTo(TaskAssignmentStatus.DONE);
+        assertThat(response.completedAtUtc()).isNull();
+        assertThat(response.completedBy()).isNull();
+        assertThat(runningTimer.getEndedAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 4, 20, 0));
+        assertThat(runningTimer.getEndReason()).isEqualTo(TaskTimerEndReason.MANUAL);
+        verify(auditLogService).record(
+                eq(EMPLOYEE_ID), eq("TASK_TIMER_STOPPED"), eq("TASK_TIMER"), eq("501"),
+                anyMap(), anyMap());
+        verify(notificationService).notifyEmployee(
+                eq(ADMIN_ID), eq("TASK"), eq("Task completed"), any(), eq("TASK_COMPLETED:901"));
+    }
+
+    @Test
+    void employeeCanMarkInProgressDone() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.IN_PROGRESS);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(taskAssignmentRepository.save(assignment)).thenReturn(assignment);
+        when(employeeAccountRepository.findByRoleAndActiveTrue(eq(EmployeeRole.ADMIN), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        TaskAssignmentResponse response = service.changeStatus(
+                ASSIGNMENT_ID, TaskAssignmentStatus.DONE, EMPLOYEE_ID, EmployeeRole.EMPLOYEE);
+
+        assertThat(response.status()).isEqualTo(TaskAssignmentStatus.DONE);
+        assertThat(assignment.getCompletedAtUtc()).isNull();
+    }
+
+    @Test
+    void employeeCannotMarkBlockedAssignmentDone() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.BLOCKED);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+
+        assertThatThrownBy(() -> service.changeStatus(
+                ASSIGNMENT_ID, TaskAssignmentStatus.DONE, EMPLOYEE_ID, EmployeeRole.EMPLOYEE))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("TODO or IN_PROGRESS");
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void employeeCannotMoveAWaitingAssignmentBackToTodo() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+
+        assertThatThrownBy(() -> service.changeStatus(
+                ASSIGNMENT_ID, TaskAssignmentStatus.TODO, EMPLOYEE_ID, EmployeeRole.EMPLOYEE))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("waiting for the admin check");
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void employeeCannotEditACompletedAssignment() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+
+        assertThatThrownBy(() -> service.changeStatus(
+                ASSIGNMENT_ID, TaskAssignmentStatus.IN_PROGRESS, EMPLOYEE_ID, EmployeeRole.EMPLOYEE))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("already completed");
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCompletesAWaitingAssignmentWithServerTimeAndIdentity() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(employeeAccountRepository.getReferenceById(ADMIN_ID)).thenReturn(admin);
+        when(taskAssignmentRepository.save(assignment)).thenReturn(assignment);
+
+        TaskAssignmentResponse response = service.completeAssignment(ASSIGNMENT_ID, ADMIN_ID);
+
+        assertThat(response.status()).isEqualTo(TaskAssignmentStatus.DONE);
+        assertThat(response.completedAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 4, 20, 0));
+        assertThat(response.completedBy()).isEqualTo(ADMIN_ID);
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("TASK_ASSIGNMENT_COMPLETED"), eq("TASK_ASSIGNMENT"), eq("901"),
+                anyMap(), anyMap());
+    }
+
+    @Test
+    void adminCannotCompleteAnAssignmentThatIsNotWaiting() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.TODO);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.completeAssignment(ASSIGNMENT_ID, ADMIN_ID))
+                .isInstanceOf(TaskConflictException.class)
+                .hasMessageContaining("waiting for the admin check");
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCannotCompleteAnAlreadyCompletedAssignment() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.completeAssignment(ASSIGNMENT_ID, ADMIN_ID))
+                .isInstanceOf(TaskConflictException.class);
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void adminSendBackReturnsToTodoWithNoteAndKeepsTimerHistory() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        TaskTimer endedTimer = new TaskTimer();
+        endedTimer.setId(501L);
+        endedTimer.setTaskAssignment(assignment);
+        endedTimer.setEmployee(employee);
+        endedTimer.setStartedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        endedTimer.setEndedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 30));
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+        when(taskAssignmentRepository.save(assignment)).thenReturn(assignment);
+        when(taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(ASSIGNMENT_ID))
+                .thenReturn(List.of(endedTimer));
+
+        TaskAssignmentResponse response = service.sendBackAssignment(ASSIGNMENT_ID, "  Please redo  ", ADMIN_ID);
+
+        assertThat(response.status()).isEqualTo(TaskAssignmentStatus.TODO);
+        assertThat(response.completedAtUtc()).isNull();
+        assertThat(response.completedBy()).isNull();
+        assertThat(response.adminNote()).isEqualTo("Please redo");
+        assertThat(response.totalWorkedSeconds()).isEqualTo(1800);
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("TASK_ASSIGNMENT_SENT_BACK"), eq("TASK_ASSIGNMENT"), eq("901"),
+                anyMap(), anyMap());
+    }
+
+    @Test
+    void adminCannotSendBackAnAssignmentThatIsNotWaiting() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.IN_PROGRESS);
+        when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+
+        assertThatThrownBy(() -> service.sendBackAssignment(ASSIGNMENT_ID, "Redo", ADMIN_ID))
+                .isInstanceOf(TaskConflictException.class);
+
+        verify(taskAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    void assignmentResponseReadsBackfilledCompletedRowWithNullCompletedBy() {
+        TaskAssignment assignment = assignment(ASSIGNMENT_ID, EMPLOYEE_ID);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(LocalDateTime.of(2026, 12, 1, 10, 0));
+        assignment.setCompletedBy(null);
+        when(taskAssignmentRepository.findByEmployee_Id(eq(EMPLOYEE_ID), any()))
+                .thenReturn(new PageImpl<>(List.of(assignment)));
+        when(taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(ASSIGNMENT_ID))
+                .thenReturn(List.of());
+
+        TaskAssignmentResponse response = service.myAssignments(EMPLOYEE_ID, PageRequest.of(0, 20))
+                .content().getFirst();
+
+        assertThat(response.completedAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 1, 10, 0));
+        assertThat(response.completedBy()).isNull();
+    }
+
     private TaskDefinitionRequest taskRequest() {
         return new TaskDefinitionRequest(
                 "Prepare release notes",

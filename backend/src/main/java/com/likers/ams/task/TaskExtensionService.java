@@ -66,9 +66,15 @@ public class TaskExtensionService {
         if (!assignment.getEmployee().getId().equals(employeeId)) {
             throw new TaskNotFoundException(assignmentId);
         }
-        if (assignment.getStatus() == TaskAssignmentStatus.DONE
-                || assignment.getStatus() == TaskAssignmentStatus.CANCELLED) {
+        if (assignment.isCompleted()) {
             throw new TaskConflictException("A completed assignment cannot request an extension.");
+        }
+        if (assignment.isAwaitingAdminCheck()) {
+            throw new TaskConflictException(
+                    "A task waiting for the admin check cannot request an extension.");
+        }
+        if (assignment.getStatus() == TaskAssignmentStatus.CANCELLED) {
+            throw new TaskConflictException("A cancelled assignment cannot request an extension.");
         }
         LocalDate due = effectiveDueOn(assignment);
         LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneId.of(companyTimeZone));
@@ -145,7 +151,8 @@ public class TaskExtensionService {
                 .orElseThrow(() -> new TaskNotFoundException(request.getTaskAssignment().getId()));
         LocalDateTime now = utcNow();
         if (decision.decision() == TaskExtensionStatus.APPROVED) {
-            if (assignment.getStatus() == TaskAssignmentStatus.DONE
+            if (assignment.isCompleted()
+                    || assignment.isAwaitingAdminCheck()
                     || assignment.getStatus() == TaskAssignmentStatus.CANCELLED) {
                 throw new TaskConflictException("The assignment is already closed.");
             }

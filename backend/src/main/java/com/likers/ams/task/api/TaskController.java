@@ -116,6 +116,29 @@ public class TaskController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PostMapping("/assignments/{assignmentId}/complete")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskAssignmentResponse completeAssignment(
+            @PathVariable Long assignmentId,
+            @AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return taskManagementService.completeAssignment(assignmentId, actor.getEmployeeId());
+    }
+
+    @PostMapping("/assignments/{assignmentId}/send-back")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskAssignmentResponse sendBackAssignment(
+            @PathVariable Long assignmentId,
+            @Valid @RequestBody(required = false) TaskSendBackRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor
+    ) {
+        return taskManagementService.sendBackAssignment(
+                assignmentId,
+                request == null ? null : request.adminNote(),
+                actor.getEmployeeId()
+        );
+    }
+
     @GetMapping("/assignments/{assignmentId}/comments")
     public TaskPageResponse<TaskCommentResponse> comments(
             @PathVariable Long assignmentId,

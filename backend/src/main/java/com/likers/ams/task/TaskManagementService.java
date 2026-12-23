@@ -220,10 +220,21 @@ public class TaskManagementService {
         TaskAssignment assignment = taskAssignmentRepository.findByIdForUpdate(assignmentId)
                 .orElseThrow(() -> new TaskNotFoundException(assignmentId));
         verifyAssignmentAccess(assignment, actorId, actorRole, lockedEmployee);
+        if (assignment.isCompleted()) {
+            throw new TaskConflictException("This task assignment is already completed.");
+        }
         if (assignment.getStatus() == status) {
             return toAssignmentResponse(assignment);
         }
-        if ((status == TaskAssignmentStatus.DONE || status == TaskAssignmentStatus.CANCELLED)
+        if (status == TaskAssignmentStatus.DONE) {
+            markDoneAndStopTimers(assignment, actorId);
+            return toAssignmentResponse(assignment);
+        }
+        if (assignment.isAwaitingAdminCheck()) {
+            throw new TaskConflictException(
+                    "This task is waiting for the admin check. Only an admin can complete it or send it back.");
+        }
+        if (status == TaskAssignmentStatus.CANCELLED
                 && taskTimerRepository.existsByTaskAssignment_IdAndEndedAtUtcIsNull(assignmentId)) {
             throw new TaskConflictException("Stop the active task timer before closing this assignment.");
         }
@@ -240,22 +251,128 @@ public class TaskManagementService {
                 before,
                 assignmentSnapshot(saved)
         );
-        if (status == TaskAssignmentStatus.DONE) {
-            for (EmployeeAccount admin : employeeAccountRepository
-                    .findByRoleAndActiveTrue(EmployeeRole.ADMIN,
-                            org.springframework.data.domain.PageRequest.of(0, 100))
-                    .getContent()) {
-                notificationService.notifyEmployee(
-                        admin.getId(),
-                        "TASK",
-                        "Task completed",
-                        saved.getEmployee().getFirstName() + " " + saved.getEmployee().getLastName()
-                                + " completed \"" + saved.getTaskTitleSnapshot() + "\".",
-                        "TASK_COMPLETED:" + saved.getId()
-                );
-            }
-        }
         return toAssignmentResponse(saved);
+    }
+
+    /**
+     * Employee "Mark as done": only TODO/IN_PROGRESS assignments, any running timer is
+     * stopped, and the assignment waits for the Admin check (completed_at_utc stays null).
+     */
+    private void markDoneAndStopTimers(TaskAssignment assignment, Long actorId) {
+        TaskAssignmentStatus current = assignment.getStatus();
+        if (current != TaskAssignmentStatus.TODO && current != TaskAssignmentStatus.IN_PROGRESS) {
+            throw new TaskConflictException("Only a TODO or IN_PROGRESS task can be marked as done.");
+        }
+        LocalDateTime now = utcNow();
+        for (TaskTimer timer : taskTimerRepository
+                .findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignment.getId())) {
+            if (timer.getEndedAtUtc() != null) {
+                continue;
+            }
+            if (!now.isAfter(timer.getStartedAtUtc())) {
+                throw new TaskConflictException("Timer stop must occur after timer start.");
+            }
+            Map<String, Object> timerBefore = timerSnapshot(timer);
+            timer.setEndedAtUtc(now);
+            timer.setEndReason(TaskTimerEndReason.MANUAL);
+            TaskTimer savedTimer = taskTimerRepository.saveAndFlush(timer);
+            auditLogService.record(
+                    actorId,
+                    "TASK_TIMER_STOPPED",
+                    "TASK_TIMER",
+                    savedTimer.getId().toString(),
+                    timerBefore,
+                    timerSnapshot(savedTimer)
+            );
+        }
+
+        Map<String, Object> before = assignmentSnapshot(assignment);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
+        assignment.setCompletedAtUtc(null);
+        assignment.setCompletedBy(null);
+        assignment.setUpdatedAtUtc(now);
+        TaskAssignment saved = taskAssignmentRepository.save(assignment);
+        auditLogService.record(
+                actorId,
+                "TASK_ASSIGNMENT_STATUS_CHANGED",
+                "TASK_ASSIGNMENT",
+                saved.getId().toString(),
+                before,
+                assignmentSnapshot(saved)
+        );
+        for (EmployeeAccount admin : employeeAccountRepository
+                .findByRoleAndActiveTrue(EmployeeRole.ADMIN,
+                        org.springframework.data.domain.PageRequest.of(0, 100))
+                .getContent()) {
+            notificationService.notifyEmployee(
+                    admin.getId(),
+                    "TASK",
+                    "Task completed",
+                    saved.getEmployee().getFirstName() + " " + saved.getEmployee().getLastName()
+                            + " completed \"" + saved.getTaskTitleSnapshot() + "\".",
+                    "TASK_COMPLETED:" + saved.getId()
+            );
+        }
+    }
+
+    /** Admin "Complete": accepts a submitted task and records who completed it and when. */
+    @Transactional
+    public TaskAssignmentResponse completeAssignment(Long assignmentId, Long adminId) {
+        TaskAssignment assignment = taskAssignmentRepository.findByIdForUpdate(assignmentId)
+                .orElseThrow(() -> new TaskNotFoundException(assignmentId));
+        requireAwaitingAdminCheck(assignment);
+
+        Map<String, Object> before = assignmentSnapshot(assignment);
+        LocalDateTime now = utcNow();
+        assignment.setCompletedAtUtc(now);
+        assignment.setCompletedBy(employeeAccountRepository.getReferenceById(adminId));
+        assignment.setUpdatedAtUtc(now);
+        TaskAssignment saved = taskAssignmentRepository.save(assignment);
+        auditLogService.record(
+                adminId,
+                "TASK_ASSIGNMENT_COMPLETED",
+                "TASK_ASSIGNMENT",
+                saved.getId().toString(),
+                before,
+                assignmentSnapshot(saved)
+        );
+        return toAssignmentResponse(saved);
+    }
+
+    /** Admin "Send back": returns a submitted task to TODO with an optional note; timer history stays. */
+    @Transactional
+    public TaskAssignmentResponse sendBackAssignment(Long assignmentId, String adminNote, Long adminId) {
+        TaskAssignment assignment = taskAssignmentRepository.findByIdForUpdate(assignmentId)
+                .orElseThrow(() -> new TaskNotFoundException(assignmentId));
+        requireAwaitingAdminCheck(assignment);
+        if (adminNote != null && adminNote.length() > 1000) {
+            throw new TaskValidationException("Admin note must contain at most 1000 characters.");
+        }
+
+        Map<String, Object> before = assignmentSnapshot(assignment);
+        LocalDateTime now = utcNow();
+        assignment.setStatus(TaskAssignmentStatus.TODO);
+        assignment.setCompletedAtUtc(null);
+        assignment.setCompletedBy(null);
+        assignment.setAdminNote(adminNote == null || adminNote.isBlank() ? null : adminNote.trim());
+        assignment.setUpdatedAtUtc(now);
+        TaskAssignment saved = taskAssignmentRepository.save(assignment);
+        auditLogService.record(
+                adminId,
+                "TASK_ASSIGNMENT_SENT_BACK",
+                "TASK_ASSIGNMENT",
+                saved.getId().toString(),
+                before,
+                assignmentSnapshot(saved)
+        );
+        return toAssignmentResponse(saved);
+    }
+
+    private void requireAwaitingAdminCheck(TaskAssignment assignment) {
+        if (!assignment.isAwaitingAdminCheck()) {
+            throw new TaskConflictException(
+                    "Only a task waiting for the admin check can be completed or sent back.");
+        }
     }
 
     @Transactional
@@ -453,7 +570,10 @@ public class TaskManagementService {
                 assignment.getUpdatedAtUtc(),
                 effectiveDue,
                 overdue,
-                totalWorkedSeconds
+                totalWorkedSeconds,
+                assignment.getCompletedAtUtc(),
+                assignment.getCompletedBy() == null ? null : assignment.getCompletedBy().getId(),
+                assignment.getAdminNote()
         );
     }
 
@@ -490,6 +610,20 @@ public class TaskManagementService {
         values.put("scheduledFor", assignment.getScheduledFor());
         values.put("status", assignment.getStatus().name());
         values.put("assignedBy", assignment.getAssignedBy().getId());
+        values.put("completedAtUtc", assignment.getCompletedAtUtc());
+        values.put("completedBy", assignment.getCompletedBy() == null ? null : assignment.getCompletedBy().getId());
+        values.put("adminNote", assignment.getAdminNote());
+        return values;
+    }
+
+    private Map<String, Object> timerSnapshot(TaskTimer timer) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("taskAssignmentId",
+                timer.getTaskAssignment() == null ? null : timer.getTaskAssignment().getId());
+        values.put("employeeId", timer.getEmployee() == null ? null : timer.getEmployee().getId());
+        values.put("startedAtUtc", timer.getStartedAtUtc());
+        values.put("endedAtUtc", timer.getEndedAtUtc());
+        values.put("endReason", timer.getEndReason() == null ? null : timer.getEndReason().name());
         return values;
     }
 

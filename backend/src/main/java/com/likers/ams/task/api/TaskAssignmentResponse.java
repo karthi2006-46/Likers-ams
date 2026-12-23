@@ -23,6 +23,9 @@ public record TaskAssignmentResponse(
         LocalDateTime updatedAtUtc,
         LocalDate effectiveDueOn,
         boolean overdue,
-        long totalWorkedSeconds
+        long totalWorkedSeconds,
+        LocalDateTime completedAtUtc,
+        Long completedBy,
+        String adminNote
 ) {
 }
