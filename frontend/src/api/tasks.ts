@@ -150,6 +150,69 @@ export interface AdminTaskFilters {
   date?: string
 }
 
+/** Self-service read-only completed assignment DTOs (no other users' ids or names). */
+export interface EmployeeCompletedExtension {
+  status: TaskExtensionStatus
+  reason: string
+  reviewerReason: string | null
+  requestedAtUtc: string
+  reviewedAtUtc: string | null
+}
+
+export interface EmployeeCompletedTask {
+  assignmentId: number
+  taskTitle: string
+  description: string | null
+  projectName: string | null
+  priority: TaskPriority
+  dueOn: string | null
+  completedAtUtc: string
+  completedByName: string | null
+  adminNote: string | null
+  totalWorkedSeconds: number
+  archived: boolean
+  extensionRequests: EmployeeCompletedExtension[]
+}
+
+export interface EmployeeCompletedTaskPage {
+  content: EmployeeCompletedTask[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+export interface EmployeeCompletedTaskDetails {
+  task: EmployeeCompletedTask
+  comments: Array<{
+    commentText: string
+    createdAtUtc: string
+  }>
+  timerSegments: Array<{
+    startedAtUtc: string
+    endedAtUtc: string | null
+    durationSeconds: number
+  }>
+}
+
+export async function listMyCompletedTasks(
+  filters: AdminTaskFilters = {},
+): Promise<EmployeeCompletedTaskPage> {
+  const { data } = await apiClient.get<EmployeeCompletedTaskPage>('/employee/tasks/completed', {
+    params: { page: 0, size: 100, ...filters },
+  })
+  return data
+}
+
+export async function getMyCompletedTaskDetails(
+  assignmentId: number,
+): Promise<EmployeeCompletedTaskDetails> {
+  const { data } = await apiClient.get<EmployeeCompletedTaskDetails>(
+    `/employee/tasks/completed/${assignmentId}`,
+  )
+  return data
+}
+
 export async function listTasks(filters: AdminTaskFilters = {}): Promise<AdminTaskPage> {
   const { data } = await apiClient.get<AdminTaskPage>('/tasks', {
     params: { page: 0, size: 100, sort: 'updatedAtUtc,desc', ...filters },

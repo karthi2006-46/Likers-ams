@@ -28,6 +28,7 @@ import {
   getActiveTaskTimer,
   listAdminExtensionRequests,
   listAssignmentTimers,
+  listMyCompletedTasks,
   listMyExtensionRequests,
   listMyTaskAssignments,
   listOverdueTaskAssignments,
@@ -80,8 +81,10 @@ vi.mock('./api/holidays', () => ({
 
 vi.mock('./api/tasks', () => ({
   getActiveTaskTimer: vi.fn(),
+  getMyCompletedTaskDetails: vi.fn(),
   listAdminExtensionRequests: vi.fn(),
   listAssignmentTimers: vi.fn(),
+  listMyCompletedTasks: vi.fn(),
   listMyExtensionRequests: vi.fn(),
   listMyTaskAssignments: vi.fn(),
   listOverdueTaskAssignments: vi.fn(),
@@ -114,11 +117,11 @@ const notStartedAttendance = {
   breaks: [],
 }
 
-function renderApp() {
+function renderApp(initialPath = '/') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/']}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -329,6 +332,19 @@ describe('authentication flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Employee management' }, { timeout: 5000 })).toBeInTheDocument()
     expect(listEmployees).toHaveBeenCalledOnce()
+  })
+
+  it('does not let an Admin open the employee Completed route', async () => {
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'admin-1',
+      role: 'ADMIN',
+      mustChangePassword: false,
+    })
+    renderApp('/my-tasks/completed')
+
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
+    expect(listMyCompletedTasks).not.toHaveBeenCalled()
+    expect(screen.queryByText('No completed tasks in this period')).not.toBeInTheDocument()
   })
 
   it('offers schedule and holiday management to Admin users', async () => {

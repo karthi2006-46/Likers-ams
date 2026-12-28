@@ -32,3 +32,7 @@ export function isSessionExpired(error: unknown): boolean {
 export function isConflict(error: unknown): boolean {
   return responseOf(error)?.status === 409
 }
+
+export function isNotFound(error: unknown): boolean {
+  return responseOf(error)?.status === 404
+}

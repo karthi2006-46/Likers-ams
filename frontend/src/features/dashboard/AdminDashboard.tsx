@@ -151,7 +151,6 @@ export function AdminDashboard() {
   ).length
   const completed = employees.filter((item) => item.attendance.state === 'COMPLETED').length
   const notStarted = employees.filter((item) => item.attendance.state === 'NOT_STARTED').length
-  const needsReview = review.data.needsReviewCount
   const lateToday = employees.filter((item) => item.attendance.metrics?.late).length
   const missingSignOut = employees.filter(
     (item) => item.attendance.clockInAtUtc && !item.attendance.clockOutAtUtc,
@@ -195,7 +194,7 @@ export function AdminDashboard() {
     { label: 'Leave today', value: leaveToday, tone: 'text-sky-700' },
     { label: 'Overtime today', value: overtimeToday, tone: 'text-slate-700' },
     { label: 'Exceptions', value: exceptions, tone: exceptions > 0 ? 'text-red-700' : 'text-slate-700' },
-    { label: 'Needs review', value: needsReview, tone: needsReview > 0 ? 'text-amber-700' : 'text-slate-700' },
+    // { label: 'Needs review', value: needsReview, tone: needsReview > 0 ? 'text-amber-700' : 'text-slate-700' },
     { label: 'Overdue tasks', value: overdue.data?.totalElements ?? 0, tone: (overdue.data?.totalElements ?? 0) > 0 ? 'text-red-700' : 'text-slate-700' },
     { label: 'Completed today', value: completed, tone: 'text-emerald-700' },
     { label: 'Not started', value: notStarted, tone: 'text-slate-700' },

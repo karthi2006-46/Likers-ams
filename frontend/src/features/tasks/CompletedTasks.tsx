@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckCircle2, Clock3, History, MessageSquare } from 'lucide-react'
+import { CheckCircle2, History } from 'lucide-react'
 import { useState } from 'react'
 import type { AttendanceReportPeriod } from '../../api/reports'
 import { listAdminAssignmentComments, listCompletedTasks, type CompletedTask } from '../../api/tasks'
 import { Badge, StatusBadge } from '../../components/ui/Badge'
+import { CompletedTaskDetailsBody } from './CompletedTaskDetailsBody'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -127,129 +128,19 @@ export default function CompletedTasks() {
         title="Completed task details"
       >
         {selected && (
-          <div className="space-y-4 text-[13px] text-slate-600">
-            <div>
-              <p className="font-semibold text-ink">{selected.taskTitleSnapshot}</p>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <StatusBadge status="COMPLETED" label="Completed" />
-                {selected.archived && <Badge tone="neutral">Legacy archived</Badge>}
-              </div>
-            </div>
-
-            <dl className="grid gap-2 sm:grid-cols-2">
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Assigned employee
-                </dt>
-                <dd>
-                  {selected.assignedEmployeeName} ({selected.assignedEmployeeCode})
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Due date
-                </dt>
-                <dd>
-                  {selected.effectiveDueOn
-                    ? formatShortDate(selected.effectiveDueOn)
-                    : selected.dueOn
-                      ? formatShortDate(selected.dueOn)
-                      : 'No due date'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Completed at
-                </dt>
-                <dd>{formatDateTime(selected.completedAtUtc)}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Completed by
-                </dt>
-                <dd>{selected.completedByName ?? 'No admin recorded'}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Total tracked time
-                </dt>
-                <dd className="font-semibold tabular">
-                  {formatDuration(selected.totalWorkedSeconds)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Admin note
-                </dt>
-                <dd>{selected.adminNote ?? 'None'}</dd>
-              </div>
-            </dl>
-
-            <div className="border-t border-slate-100 pt-3">
-              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                <Clock3 aria-hidden="true" className="size-3.5" />
-                Extension request history
-              </p>
-              {selected.extensionRequests.length === 0 ? (
-                <p className="mt-1 text-[12px] text-slate-500">No extension requests.</p>
-              ) : (
-                <ul className="mt-2 space-y-2">
-                  {selected.extensionRequests.map((request) => (
-                    <li
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-[12px]"
-                      key={request.id}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusBadge status={request.status} />
-                        <span className="text-[11px] text-slate-500">
-                          Requested {formatDateTime(request.requestedAtUtc)}
-                          {request.reviewedAtUtc
-                            ? ` · decided ${formatDateTime(request.reviewedAtUtc)}`
-                            : ''}
-                        </span>
-                      </div>
-                      <p className="mt-1">{request.reason}</p>
-                      {request.reviewerReason && (
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          Reviewer: {request.reviewerReason}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="border-t border-slate-100 pt-3">
-              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                <MessageSquare aria-hidden="true" className="size-3.5" />
-                Comments
-              </p>
-              {comments.isPending ? (
-                <p className="mt-1 text-[12px] text-slate-500" role="status">
-                  Loading comments…
-                </p>
-              ) : comments.isError ? (
-                <p className="mt-1 text-[12px] text-red-700" role="alert">
-                  Comments could not be loaded.
-                </p>
-              ) : (comments.data?.content.length ?? 0) === 0 ? (
-                <p className="mt-1 text-[12px] text-slate-500">No comments recorded.</p>
-              ) : (
-                <ul className="mt-1 space-y-1.5">
-                  {comments.data?.content.map((comment) => (
-                    <li key={comment.id}>
-                      <span className="font-semibold text-slate-700">{comment.employeeName}</span>{' '}
-                      <span className="text-[11px] text-slate-400">
-                        {formatDateTime(comment.createdAtUtc)}
-                      </span>
-                      <p>{comment.commentText}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
+          <CompletedTaskDetailsBody
+            adminNote={selected.adminNote}
+            archived={selected.archived}
+            assignedEmployee={`${selected.assignedEmployeeName} (${selected.assignedEmployeeCode})`}
+            commentStatus={comments.isPending ? 'pending' : comments.isError ? 'error' : undefined}
+            comments={comments.data?.content ?? []}
+            completedAtUtc={selected.completedAtUtc}
+            completedByName={selected.completedByName}
+            dueOn={selected.effectiveDueOn ?? selected.dueOn}
+            extensionRequests={selected.extensionRequests}
+            title={selected.taskTitleSnapshot}
+            totalWorkedSeconds={selected.totalWorkedSeconds}
+          />
         )}
       </Modal>
     </div>

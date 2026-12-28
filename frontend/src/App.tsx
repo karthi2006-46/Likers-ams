@@ -24,6 +24,7 @@ const TeamAttendance = lazy(() => import('./features/attendance/TeamAttendance')
 const MyAttendance = lazy(() => import('./features/attendance/MyAttendance'))
 const MyHours = lazy(() => import('./features/attendance/MyHours'))
 const MyTasks = lazy(() => import('./features/tasks/MyTasks'))
+const EmployeeCompletedTasks = lazy(() => import('./features/tasks/EmployeeCompletedTasks'))
 const WorkReport = lazy(() => import('./features/workreport/WorkReport'))
 const EmployeeManagement = lazy(() => import('./features/employees/EmployeeManagement'))
 const ScheduleManagement = lazy(() => import('./features/schedules/ScheduleManagement'))
@@ -234,6 +235,18 @@ function App() {
               ) : (
                 <Suspense fallback={<PageLoading label="Loading your tasks…" />}>
                   <MyTasks />
+                </Suspense>
+              )
+            }
+          />
+          <Route
+            path="my-tasks/completed"
+            element={
+              isAdmin ? (
+                <Navigate replace to="/" />
+              ) : (
+                <Suspense fallback={<PageLoading label="Loading completed tasks…" />}>
+                  <EmployeeCompletedTasks />
                 </Suspense>
               )
             }

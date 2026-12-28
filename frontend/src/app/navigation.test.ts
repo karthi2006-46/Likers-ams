@@ -16,8 +16,10 @@ describe('navigation after the removal request', () => {
     expect(paths('ADMIN')).toContain('/approvals')
   })
 
-  it('shows Completed only for admins', () => {
+  it('keeps the admin Completed path admin-only and gives employees their own Completed page', () => {
     expect(paths('ADMIN')).toContain('/tasks/completed')
     expect(paths('EMPLOYEE')).not.toContain('/tasks/completed')
+    expect(paths('EMPLOYEE')).toContain('/my-tasks/completed')
+    expect(paths('ADMIN')).not.toContain('/my-tasks/completed')
   })
 })

@@ -104,6 +104,13 @@ export const NAV_SECTIONS: NavSection[] = [
         description: 'Assigned work and timers',
       },
       {
+        label: 'Completed',
+        to: '/my-tasks/completed',
+        icon: CheckCircle2,
+        roles: ['EMPLOYEE'],
+        description: 'Completed task history',
+      },
+      {
         label: 'Work report',
         to: '/work-report',
         icon: FileText,
