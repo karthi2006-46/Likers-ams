@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -136,6 +137,58 @@ class AttendanceReviewServiceTest {
         ));
         verify(attendanceSessionRepository, never()).save(any(AttendanceSession.class));
         verify(attendanceSessionRepository).saveAndFlush(session);
+    }
+
+    @Test
+    void autoClosedSessionCanBeCorrectedByAdminWithBeforeAndAfterAudit() {
+        AttendanceSession session = completedSession();
+        session.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 18, 29, 59));
+        session.setClockOutSource("AUTO_CLOSE");
+        session.setAutoClosedAtUtc(LocalDateTime.of(2026, 12, 5, 18, 30, 5));
+        session.setAutoClosePolicyVersion("END_OF_DAY_AUTO_CLOSE_V1");
+        when(attendanceSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(session));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID))
+                .thenReturn(Optional.of(employee(EMPLOYEE_ID, EmployeeRole.EMPLOYEE)));
+        when(attendanceSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                .thenReturn(List.of());
+        when(attendanceSessionRepository.saveAndFlush(session)).thenReturn(session);
+        when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(employeeAccountRepository.getReferenceById(ADMIN_ID))
+                .thenReturn(employee(ADMIN_ID, EmployeeRole.ADMIN));
+        when(attendanceManagementService.adminResponse(SESSION_ID))
+                .thenReturn(new AttendanceResponse(
+                        SESSION_ID, EMPLOYEE_ID, LocalDate.parse("2026-12-05"),
+                        CORRECTED_IN, CORRECTED_OUT, "Asia/Kolkata", AttendanceState.COMPLETED,
+                        30600, 0, List.of(), AttendanceDayType.WORKING_DAY, null,
+                        null, null, null, 0, false, false, null
+                ));
+
+        AttendanceResponse response = service.correct(
+                SESSION_ID,
+                new AttendanceCorrectionRequest(CORRECTED_IN, CORRECTED_OUT, "Corrected after auto-close"),
+                ADMIN_ID
+        );
+
+        assertThat(response.clockOutAtUtc()).isEqualTo(CORRECTED_OUT);
+        assertThat(session.getClockOutAtUtc()).isEqualTo(CORRECTED_OUT);
+        assertThat(session.getClockOutSource()).isEqualTo("ADMIN_CORRECTION");
+        assertThat(session.getAutoClosedAtUtc()).isNotNull();
+        verify(attendanceCorrectionRepository).save(org.mockito.ArgumentMatchers.argThat(correction ->
+                LocalDateTime.of(2026, 12, 5, 18, 29, 59)
+                        .equals(correction.getBeforeValues().get("clockOutAtUtc"))
+                        && CORRECTED_OUT.equals(correction.getAfterValues().get("clockOutAtUtc"))
+        ));
+        verify(auditLogService).record(
+                eq(ADMIN_ID),
+                eq("ATTENDANCE_CORRECTED"),
+                eq("ATTENDANCE_SESSION"),
+                eq(SESSION_ID.toString()),
+                anyMap(),
+                anyMap(),
+                eq("Corrected after auto-close")
+        );
     }
 
     @Test

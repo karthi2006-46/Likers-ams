@@ -187,19 +187,40 @@ public class AttendanceManagementService {
         Page<EmployeeAccount> employees =
                 employeeAccountRepository.findByRoleAndActiveTrue(EmployeeRole.EMPLOYEE, pageable);
         List<Long> employeeIds = employees.getContent().stream().map(EmployeeAccount::getId).toList();
-        Map<Long, AttendanceSession> sessionsByEmployee = new LinkedHashMap<>();
+        Map<Long, List<AttendanceSession>> sessionsByEmployee = new LinkedHashMap<>();
         if (!employeeIds.isEmpty()) {
             attendanceSessionRepository.findByWorkdayAndEmployee_IdIn(workday, employeeIds)
-                    .forEach(session -> sessionsByEmployee.put(session.getEmployee().getId(), session));
+                    .forEach(session -> sessionsByEmployee
+                            .computeIfAbsent(session.getEmployee().getId(), ignored -> new ArrayList<>())
+                            .add(session));
             attendanceSessionRepository.findByEmployee_IdInAndClockOutAtUtcIsNull(employeeIds)
-                    .forEach(session -> sessionsByEmployee.put(session.getEmployee().getId(), session));
+                    .forEach(session -> sessionsByEmployee
+                            .computeIfAbsent(session.getEmployee().getId(), ignored -> new ArrayList<>())
+                            .add(session));
         }
 
         Page<TeamAttendanceItem> teamPage = employees.map(employee -> {
-            AttendanceSession session = sessionsByEmployee.get(employee.getId());
-            AttendanceResponse attendance = session == null
-                    ? notStarted(employee, workday, zone, null, AttendanceDayType.WORKING_DAY)
-                    : toResponse(session, now);
+            List<AttendanceSession> daySessions = sessionsByEmployee.get(employee.getId());
+            AttendanceResponse attendance;
+            if (daySessions == null || daySessions.isEmpty()) {
+                attendance = notStarted(employee, workday, zone, null, AttendanceDayType.WORKING_DAY);
+            } else {
+                List<AttendanceSession> distinct = daySessions.stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                AttendanceSession::getId, s -> s, (first, second) -> first, LinkedHashMap::new))
+                        .values().stream()
+                        .sorted(java.util.Comparator.comparing(AttendanceSession::getClockInAtUtc))
+                        .toList();
+                ScheduleResponse schedule = scheduleFor(employee.getId(), workday);
+                attendance = toResponse(
+                        employee.getId(),
+                        distinct,
+                        schedule,
+                        dayType(employee.getId(), workday, schedule),
+                        now,
+                        zone
+                );
+            }
             return new TeamAttendanceItem(
                     employee.getId(),
                     employee.getEmployeeCode(),
@@ -230,7 +251,12 @@ public class AttendanceManagementService {
                 List<AttendanceBreak> breaks,
                 LocalDateTime nowUtc
         ) {
-            return evaluateAttendance(session, breaks, nowUtc);
+            List<AttendanceSession> daySessions = new ArrayList<>(sessionsFor(
+                    session.getEmployee().getId(), session.getWorkday()));
+            if (daySessions.stream().noneMatch(candidate -> candidate.getId().equals(session.getId()))) {
+                daySessions.add(session);
+            }
+            return evaluateAttendance(session, daySessions, breaks, nowUtc);
         }
 
     @Transactional(readOnly = true)
@@ -266,11 +292,6 @@ public class AttendanceManagementService {
         Instant now = clock.instant();
         LocalDate workday = LocalDate.ofInstant(now, zone);
 
-        if (attendanceSessionRepository
-                .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId)
-                .isPresent()) {
-            throw new AttendanceConflictException("An attendance session is already active.");
-        }
         ScheduleResponse schedule = scheduleFor(employeeId, workday);
         if (schedule == null) {
             throw new AttendanceConflictException("No active schedule is assigned for this workday.");
@@ -278,10 +299,26 @@ public class AttendanceManagementService {
         if (!schedule.workingDays().contains(workday.getDayOfWeek().getValue())) {
             throw new AttendanceConflictException("This date is not a scheduled working day.");
         }
+
+        // No overlapping sessions: an open session blocks any new clock-in.
+        Optional<AttendanceSession> openSession = attendanceSessionRepository
+                .findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(employeeId);
+        if (openSession.isPresent()) {
+            AttendanceSession open = openSession.get();
+            if (schedule.scheduleType() == ScheduleType.FIXED && open.getWorkday().equals(workday)) {
+                // FIXED: already has an open session for today - no-op (one session per workday).
+                return toResponse(open, now);
+            }
+            throw new AttendanceConflictException("An attendance session is already active.");
+        }
+
         List<AttendanceSession> sessionsToday = sessionsFor(employeeId, workday);
         if (schedule.scheduleType() == ScheduleType.FIXED && !sessionsToday.isEmpty()) {
-            throw new AttendanceConflictException("Attendance has already been completed for this workday.");
+            // FIXED: one session per workday; a later sign-in the same day never clocks in again.
+            return toResponse(sessionsToday.get(0), now);
         }
+        // FLEXIBLE: no open session, safe to open a new session for this workday.
+
         AttendanceDayType dayType = dayType(employeeId, workday, schedule);
         if (dayType == AttendanceDayType.LEAVE) {
             throw new AttendanceConflictException("Today is leave; clock-in is not allowed.");
@@ -455,8 +492,14 @@ public class AttendanceManagementService {
             // Stop task timer
         taskTimerService.stopForClockOut(employeeId, session.getId(), nowUtc);
 
-            // Evaluate attendance status and auto-close
-            AttendanceEvaluation evaluation = evaluateAttendance(session, breaks, nowUtc);
+        // Gather all sessions of the day so day-level evaluation reflects every session.
+        List<AttendanceSession> daySessions = new ArrayList<>(sessionsFor(employeeId, session.getWorkday()));
+        if (daySessions.stream().noneMatch(candidate -> candidate.getId().equals(session.getId()))) {
+            daySessions.add(session);
+        }
+
+            // Evaluate attendance status and auto-close (day-level metrics across all sessions).
+            AttendanceEvaluation evaluation = evaluateAttendance(session, daySessions, breaks, nowUtc);
 
             // Set clock out timestamp and source
         Map<String, Object> before = snapshot(session);
@@ -490,10 +533,6 @@ public class AttendanceManagementService {
         );
 
             ScheduleResponse schedule = scheduleFor(employeeId, session.getWorkday());
-            List<AttendanceSession> daySessions = new ArrayList<>(sessionsFor(employeeId, session.getWorkday()));
-            if (daySessions.stream().noneMatch(candidate -> candidate.getId().equals(saved.getId()))) {
-                daySessions.add(saved);
-            }
             return toResponse(
                     employeeId,
                     daySessions,
@@ -510,6 +549,7 @@ public class AttendanceManagementService {
          */
         private AttendanceEvaluation evaluateAttendance(
                 AttendanceSession session,
+                List<AttendanceSession> daySessions,
                 List<AttendanceBreak> breaks,
                 LocalDateTime nowUtc
         ) {
@@ -532,10 +572,11 @@ public class AttendanceManagementService {
                 }
 
         // Single source of day math: login, breaks, net work, late, shortfall, overtime.
+        // Day-level metrics span all sessions of the workday (flexible may have several).
         AttendanceMetrics metrics = calculationService.calculate(
                 schedule,
                 AttendanceDayType.WORKING_DAY,
-                List.of(session),
+                daySessions,
                 breaks,
                 ZoneId.of(session.getTimezoneId()),
                 nowUtc.toInstant(ZoneOffset.UTC)

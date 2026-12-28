@@ -38,6 +38,7 @@ import { useToast } from '../../components/ui/Toast'
 import {
   formatDuration,
   formatDurationPrecise,
+  formatLateMinutes,
   formatScheduleTime,
   formatShortDate,
   formatTimestamp,
@@ -424,7 +425,7 @@ export default function MyAttendance() {
                 cell: (record: AttendanceRecord) =>
                   record.metrics?.late ? (
                     <span className="whitespace-nowrap text-[13px] font-semibold text-red-700">
-                      {record.metrics.lateMinutes}m
+                      {formatLateMinutes(record.metrics.lateMinutes)}
                     </span>
                   ) : (
                     <span className="text-[13px] text-slate-400">—</span>
@@ -562,7 +563,7 @@ export default function MyAttendance() {
                 ['Sign out', formatTimestamp(selected.clockOutAtUtc, selected.timezoneId)],
                 ['Net work', formatDurationPrecise(selected.workedSeconds)],
                 ['Break time', formatDurationPrecise(selected.breakSeconds)],
-                ['Late', selected.metrics?.late ? `${selected.metrics.lateMinutes} min` : 'On time'],
+                ['Late', selected.metrics?.late ? formatLateMinutes(selected.metrics.lateMinutes) : 'On time'],
                 ['Overtime', formatDuration(selected.metrics?.overtimeSeconds ?? 0)],
                 ['Shortfall', formatDuration(selected.metrics?.shortfallSeconds ?? 0)],
                 ['Required net', formatDuration(selected.metrics?.requiredNetSeconds ?? 0)],

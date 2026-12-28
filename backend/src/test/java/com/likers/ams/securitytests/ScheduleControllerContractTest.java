@@ -61,7 +61,7 @@ class ScheduleControllerContractTest {
 
     @Test
     void adminCanListSchedules() throws Exception {
-        when(scheduleManagementService.list(isNull(), any()))
+        when(scheduleManagementService.list(any()))
                 .thenReturn(new com.likers.ams.schedule.api.SchedulePageResponse(List.of(), 0, 20, 0, 0));
         mockMvc.perform(get("/api/v1/schedules")
                         .session(authenticatedSession())
@@ -80,7 +80,7 @@ class ScheduleControllerContractTest {
 
     @Test
     void adminCanListHolidays() throws Exception {
-        when(holidayManagementService.list(isNull(), isNull(), isNull(), any()))
+        when(holidayManagementService.list(isNull(), isNull(), any()))
                         .thenReturn(new com.likers.ams.holiday.api.HolidayPageResponse(List.of(), 0, 20, 0, 0));
         mockMvc.perform(get("/api/v1/holidays")
                                 .session(authenticatedSession())

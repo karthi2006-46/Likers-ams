@@ -58,8 +58,8 @@ public class ScheduleManagementService {
     }
 
     @Transactional(readOnly = true)
-    public SchedulePageResponse list(Boolean active, Pageable pageable) {
-        Page<ScheduleResponse> schedules = scheduleRepository.searchSchedules(active, pageable)
+    public SchedulePageResponse list(Pageable pageable) {
+        Page<ScheduleResponse> schedules = scheduleRepository.searchSchedules(pageable)
                 .map(this::toResponse);
         return new SchedulePageResponse(
                 schedules.getContent(),
@@ -149,7 +149,12 @@ public class ScheduleManagementService {
         return toResponse(saved);
     }
 
-    /** Soft delete: deactivates the schedule, refusing when assignments are still active. */
+    /**
+     * Refuses 409 while any active assignment exists. A schedule with no assignment
+     * history at all is physically deleted (including schedule_working_day rows) in
+     * one transaction; a schedule with any assignment history is soft-deleted so past
+     * attendance keeps resolving its original shift.
+     */
     @Transactional
     public void delete(Long scheduleId, Long actorId) {
         Schedule schedule = scheduleRepository.findByIdForUpdate(scheduleId)
@@ -165,17 +170,33 @@ public class ScheduleManagementService {
         if (!schedule.isActive()) {
             return;
         }
-        schedule.setActive(false);
-        schedule.setUpdatedAtUtc(utcNow());
-        Schedule saved = scheduleRepository.save(schedule);
-        auditLogService.record(
-                actorId,
-                "SCHEDULE_DELETED",
-                "SCHEDULE",
-                saved.getId().toString(),
-                Map.of("active", true),
-                Map.of("active", false)
-        );
+        Map<String, Object> before = snapshot(schedule);
+        if (assignmentRepository.existsBySchedule_Id(scheduleId)) {
+            schedule.setActive(false);
+            schedule.setUpdatedAtUtc(utcNow());
+            Schedule saved = scheduleRepository.save(schedule);
+            auditLogService.record(
+                    actorId,
+                    "SCHEDULE_DELETED",
+                    "SCHEDULE",
+                    saved.getId().toString(),
+                    before,
+                    Map.of("active", false, "deleteType", "SOFT")
+            );
+        } else {
+            // Hibernate removes the @ElementCollection rows (schedule_working_day)
+            // before deleting the schedule row, in this same transaction.
+            schedule.getWorkingDays().clear();
+            scheduleRepository.delete(schedule);
+            auditLogService.record(
+                    actorId,
+                    "SCHEDULE_DELETED",
+                    "SCHEDULE",
+                    scheduleId.toString(),
+                    before,
+                    Map.of("deleteType", "PHYSICAL")
+            );
+        }
     }
 
     @Transactional

@@ -72,9 +72,35 @@ class TaskExtensionServiceTest {
         task.setId(12L);
         task.setTitle("Prepare release notes");
         task.setDueOn(LocalDate.of(2026, 12, 1));
+        task.setTitle("Prepare release notes");
         assignment.setTask(task);
+        assignment.setTaskTitleSnapshot("Prepare release notes");
         lenient().when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
         lenient().when(taskAssignmentRepository.findByIdForUpdate(ASSIGNMENT_ID)).thenReturn(Optional.of(assignment));
+    }
+
+    @Test
+    void adminListFiltersByTheRequestedPeriodInUtc() {
+        var page = org.springframework.data.domain.PageRequest.of(0, 20);
+        when(requestRepository.findAdminInRange(
+                java.time.LocalDateTime.of(2026, 12, 4, 18, 30),
+                java.time.LocalDateTime.of(2026, 12, 5, 18, 30),
+                page))
+                .thenReturn(new PageImpl<>(List.of(pendingRequest())));
+
+        var response = service.adminList(
+                java.time.LocalDateTime.of(2026, 12, 4, 18, 30),
+                java.time.LocalDateTime.of(2026, 12, 5, 18, 30),
+                page
+        );
+
+        assertThat(response.getContent()).hasSize(1);
+        assertThat(response.getContent().getFirst().employeeName()).isEqualTo("Test Employee");
+        assertThat(response.getContent().getFirst().employeeCode()).isEqualTo("EMP-42");
+        assertThat(response.getContent().getFirst().department()).isEqualTo("Engineering");
+        assertThat(response.getContent().getFirst().taskTitleSnapshot())
+                .isEqualTo("Prepare release notes");
+        verify(requestRepository, never()).findAllByOrderByRequestedAtUtcDesc(any());
     }
 
     @Test
@@ -245,7 +271,9 @@ class TaskExtensionServiceTest {
         account.setRole(role);
         account.setActive(true);
         account.setFirstName("Test");
-        account.setLastName("User");
+        account.setLastName(role == EmployeeRole.ADMIN ? "Admin" : "Employee");
+        account.setEmployeeCode("EMP-" + id);
+        account.setDepartment("Engineering");
         return account;
     }
 }

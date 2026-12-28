@@ -26,6 +26,7 @@ public record TaskAssignmentResponse(
         long totalWorkedSeconds,
         LocalDateTime completedAtUtc,
         Long completedBy,
-        String adminNote
+        String adminNote,
+        boolean waitingForAdmin
 ) {
 }

@@ -1,5 +1,7 @@
 package com.likers.ams.holiday;
 
+import com.likers.ams.attendance.AttendanceDayResultRepository;
+import com.likers.ams.attendance.AttendanceDayStatus;
 import com.likers.ams.audit.AuditLogService;
 import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
@@ -26,28 +28,31 @@ import java.util.Objects;
 @Service
 public class HolidayManagementService {
     private final HolidayRepository holidayRepository;
+    private final AttendanceDayResultRepository attendanceDayResultRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final AuditLogService auditLogService;
     private final Clock clock;
 
     public HolidayManagementService(
             HolidayRepository holidayRepository,
+            AttendanceDayResultRepository attendanceDayResultRepository,
             EmployeeAccountRepository employeeAccountRepository,
             AuditLogService auditLogService,
             Clock clock
     ) {
         this.holidayRepository = holidayRepository;
+        this.attendanceDayResultRepository = attendanceDayResultRepository;
         this.employeeAccountRepository = employeeAccountRepository;
         this.auditLogService = auditLogService;
         this.clock = clock;
     }
 
     @Transactional(readOnly = true)
-    public HolidayPageResponse list(Boolean active, LocalDate fromDate, LocalDate toDate, Pageable pageable) {
+    public HolidayPageResponse list(LocalDate fromDate, LocalDate toDate, Pageable pageable) {
         if (fromDate != null && toDate != null && toDate.isBefore(fromDate)) {
             throw new HolidayValidationException("The holiday date range is invalid.");
         }
-        Page<HolidayResponse> holidays = holidayRepository.searchHolidays(active, fromDate, toDate, pageable)
+        Page<HolidayResponse> holidays = holidayRepository.searchHolidays(fromDate, toDate, pageable)
                 .map(this::toResponse);
         return new HolidayPageResponse(
                 holidays.getContent(),
@@ -123,7 +128,11 @@ public class HolidayManagementService {
         return toResponse(saved);
     }
 
-    /** Soft delete: the holiday is deactivated and keeps its scopes and history. */
+    /**
+     * Physically deletes a holiday (and its holiday_scope rows) only when no
+     * attendance day result used that holiday date; otherwise soft-deletes and
+     * hides it everywhere while preserving history.
+     */
     @Transactional
     public void delete(Long holidayId, Long actorId) {
         Holiday holiday = holidayRepository.findByIdForUpdate(holidayId)
@@ -131,17 +140,33 @@ public class HolidayManagementService {
         if (!holiday.isActive()) {
             return;
         }
-        holiday.setActive(false);
-        holiday.setUpdatedAtUtc(utcNow());
-        Holiday saved = holidayRepository.save(holiday);
-        auditLogService.record(
-                actorId,
-                "HOLIDAY_DELETED",
-                "HOLIDAY",
-                saved.getId().toString(),
-                Map.of("active", true),
-                Map.of("active", false)
-        );
+        Map<String, Object> before = snapshot(holiday);
+        boolean used = attendanceDayResultRepository.existsByWorkdayAndAttendanceStatus(
+                holiday.getHolidayDate(), AttendanceDayStatus.HOLIDAY);
+        if (used) {
+            holiday.setActive(false);
+            holiday.setUpdatedAtUtc(utcNow());
+            Holiday saved = holidayRepository.save(holiday);
+            auditLogService.record(
+                    actorId,
+                    "HOLIDAY_DELETED",
+                    "HOLIDAY",
+                    saved.getId().toString(),
+                    before,
+                    Map.of("active", false, "deleteType", "SOFT")
+            );
+        } else {
+            holiday.getScopes().clear();
+            holidayRepository.delete(holiday);
+            auditLogService.record(
+                    actorId,
+                    "HOLIDAY_DELETED",
+                    "HOLIDAY",
+                    holidayId.toString(),
+                    before,
+                    Map.of("deleteType", "PHYSICAL")
+            );
+        }
     }
 
     private List<EmployeeAccount> resolveScope(HolidayRequest request) {

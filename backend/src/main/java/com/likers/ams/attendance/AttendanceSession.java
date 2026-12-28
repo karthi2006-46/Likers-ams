@@ -10,19 +10,12 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(
-        name = "attendance_session",
-        uniqueConstraints = @UniqueConstraint(
-                name = "uq_attendance_employee_workday",
-                columnNames = {"employee_id", "workday"}
-        )
-)
+@Table(name = "attendance_session")
 public class AttendanceSession {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

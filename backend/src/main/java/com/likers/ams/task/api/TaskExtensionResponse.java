@@ -17,13 +17,20 @@ public record TaskExtensionResponse(
         String reviewerReason,
         LocalDateTime requestedAtUtc,
         LocalDateTime reviewedAtUtc,
-        LocalDate effectiveDueOn
+        LocalDate effectiveDueOn,
+        String employeeName,
+        String employeeCode,
+        String department,
+        String reviewedByName,
+        String taskTitleSnapshot
 ) {
     public static TaskExtensionResponse from(TaskExtensionRequest request, LocalDate effectiveDueOn) {
+        var employee = request.getEmployee();
+        var reviewer = request.getReviewedBy();
         return new TaskExtensionResponse(
                 request.getId(),
                 request.getTaskAssignment().getId(),
-                request.getEmployee().getId(),
+                employee.getId(),
                 request.getRequestedDays(),
                 request.getApprovedDays(),
                 request.getReason(),
@@ -31,7 +38,12 @@ public record TaskExtensionResponse(
                 request.getReviewerReason(),
                 request.getRequestedAtUtc(),
                 request.getReviewedAtUtc(),
-                effectiveDueOn
+                effectiveDueOn,
+                employee.getFirstName() + " " + employee.getLastName(),
+                employee.getEmployeeCode(),
+                employee.getDepartment(),
+                reviewer == null ? null : reviewer.getFirstName() + " " + reviewer.getLastName(),
+                request.getTaskAssignment().getTaskTitleSnapshot()
         );
     }
 }

@@ -156,7 +156,9 @@ describe('employee dashboard', () => {
     renderDashboard()
 
     expect(await screen.findAllByText('Today is leave')).not.toHaveLength(0)
-    expect(screen.getAllByText('Late by 30 min').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Late by 0h 30m').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0h 30m').length).toBeGreaterThan(0)
+    expect(screen.queryByText('30m')).not.toBeInTheDocument()
     expect(screen.getByText('Prepare payroll inputs')).toBeInTheDocument()
     expect(screen.getAllByText('Overdue').length).toBeGreaterThan(0)
     expect(screen.getByText(/Required 8h 0m/)).toBeInTheDocument()
@@ -184,5 +186,17 @@ describe('employee dashboard', () => {
     expect(screen.getByText('Incomplete day.')).toBeInTheDocument()
     expect(screen.getByText('9:00 AM – 5:00 PM')).toBeInTheDocument()
     expect(screen.getByText('8h 0m shift')).toBeInTheDocument()
+  })
+
+  it('has no Sign out button on the dashboard', async () => {
+    vi.mocked(getTodayAttendance).mockResolvedValue(attendance())
+    vi.mocked(getAttendanceHistory).mockResolvedValue(page([]))
+    vi.mocked(listMyTaskAssignments).mockResolvedValue(page([]))
+
+    renderDashboard()
+
+    await screen.findByText("Today's attendance")
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start break' })).toBeInTheDocument()
   })
 })

@@ -185,6 +185,19 @@ describe('schedule and holiday management', () => {
     }))
   })
 
+  it('hides active toggles and show-inactive controls', async () => {
+    render(<ScheduleManagement onBack={() => undefined} />)
+
+    expect(await screen.findByText('Engineering weekdays')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Deactivate' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Activate' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Show inactive')).not.toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Holidays' }))
+    expect(screen.queryByRole('button', { name: 'Deactivate' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument()
+  })
+
   it('assigns a schedule to one employee for the requested inclusive period', async () => {
     const user = userEvent.setup()
     render(<ScheduleManagement onBack={() => undefined} />)

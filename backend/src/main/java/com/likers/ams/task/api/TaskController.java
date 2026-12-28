@@ -2,9 +2,13 @@ package com.likers.ams.task.api;
 
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.EmployeeRole;
+import com.likers.ams.report.AttendanceReportPeriod;
+import com.likers.ams.report.CompanyPeriodResolver;
+import com.likers.ams.task.TaskAssignmentTab;
 import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskManagementService;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -14,7 +18,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.Set;
 
 @RestController
@@ -44,37 +48,47 @@ public class TaskController {
             "assignedAtUtc",
             "updatedAtUtc"
     );
+    private static final Set<String> COMPLETED_SORT_FIELDS = Set.of(
+            "completedAtUtc",
+            "scheduledFor",
+            "updatedAtUtc"
+    );
 
     private final TaskManagementService taskManagementService;
     private final TaskExtensionService taskExtensionService;
+    private final CompanyPeriodResolver companyPeriodResolver;
 
     public TaskController(
             TaskManagementService taskManagementService,
-            TaskExtensionService taskExtensionService
+            TaskExtensionService taskExtensionService,
+            CompanyPeriodResolver companyPeriodResolver
     ) {
         this.taskManagementService = taskManagementService;
         this.taskExtensionService = taskExtensionService;
+        this.companyPeriodResolver = companyPeriodResolver;
     }
 
     @GetMapping
-    public TaskPageResponse<TaskResponse> list(
-            @RequestParam(defaultValue = "false") boolean archived,
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskPageResponse<AdminTaskResponse> list(
+            @RequestParam(defaultValue = "DAILY") AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @PageableDefault(size = 20, sort = "updatedAtUtc", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return taskManagementService.listTasks(archived, bounded(pageable, TASK_SORT_FIELDS));
+        return taskManagementService.listTasks(period, date, bounded(pageable, TASK_SORT_FIELDS));
     }
 
     @PostMapping
-    public ResponseEntity<TaskResponse> create(
+    public ResponseEntity<AdminTaskResponse> create(
             @Valid @RequestBody TaskDefinitionRequest request,
             @AuthenticationPrincipal AccountPrincipal actor
     ) {
-        TaskResponse created = taskManagementService.create(request, actor.getEmployeeId());
+        AdminTaskResponse created = taskManagementService.create(request, actor.getEmployeeId());
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PutMapping("/{taskId}")
-    public TaskResponse update(
+    public AdminTaskResponse update(
             @PathVariable Long taskId,
             @Valid @RequestBody TaskDefinitionRequest request,
             @AuthenticationPrincipal AccountPrincipal actor
@@ -82,20 +96,32 @@ public class TaskController {
         return taskManagementService.update(taskId, request, actor.getEmployeeId());
     }
 
-    @PatchMapping("/{taskId}/archive")
-    public TaskResponse archive(
-            @PathVariable Long taskId,
-            @AuthenticationPrincipal AccountPrincipal actor
+    @GetMapping("/completed")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskPageResponse<CompletedTaskResponse> completedTasks(
+            @RequestParam(defaultValue = "DAILY") AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @PageableDefault(size = 20, sort = "completedAtUtc", direction = Sort.Direction.DESC)
+            Pageable pageable
     ) {
-        return taskManagementService.archive(taskId, actor.getEmployeeId());
+        return taskManagementService.completedTasks(period, date, bounded(pageable, COMPLETED_SORT_FIELDS));
     }
 
-    @GetMapping("/{taskId}/assignments")
-    public TaskPageResponse<TaskAssignmentResponse> listAssignments(
-            @PathVariable Long taskId,
+    @GetMapping("/tabs")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskAssignmentPageResponse tabAssignments(
+            @RequestParam(defaultValue = "IN_PROGRESS") TaskAssignmentTab tab,
+            @RequestParam(defaultValue = "DAILY") AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
     ) {
-        return taskManagementService.listAssignments(taskId, bounded(pageable, ASSIGNMENT_SORT_FIELDS));
+        return taskManagementService.listAssignments(
+                null,
+                tab,
+                period,
+                date,
+                bounded(pageable, ASSIGNMENT_SORT_FIELDS)
+        );
     }
 
     @GetMapping("/assignments/overdue")
@@ -106,7 +132,18 @@ public class TaskController {
                 bounded(pageable, ASSIGNMENT_SORT_FIELDS));
     }
 
+    /** Legacy per-task read-only assignment history (all states, for admin drill-down). */
+    @GetMapping("/{taskId}/assignments")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TaskPageResponse<TaskAssignmentResponse> listAssignments(
+            @PathVariable Long taskId,
+            @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
+    ) {
+        return taskManagementService.listTaskAssignments(taskId, bounded(pageable, ASSIGNMENT_SORT_FIELDS));
+    }
+
     @PostMapping("/{taskId}/assignments")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<TaskAssignmentResponse> assign(
             @PathVariable Long taskId,
             @Valid @RequestBody TaskAssignmentRequest request,
@@ -183,11 +220,19 @@ public class TaskController {
     }
 
     @GetMapping("/extension-requests")
+    @PreAuthorize("hasRole('ADMIN')")
     public org.springframework.data.domain.Page<TaskExtensionResponse> extensionRequests(
+            @RequestParam(required = false) AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        return taskExtensionService.adminList(PageRequest.of(
-                pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)));
+        var range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        return taskExtensionService.adminList(
+                range.fromUtcInclusive(),
+                range.toUtcExclusive(),
+                PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE))
+        );
     }
 
     @PostMapping("/extension-requests/{requestId}/decision")

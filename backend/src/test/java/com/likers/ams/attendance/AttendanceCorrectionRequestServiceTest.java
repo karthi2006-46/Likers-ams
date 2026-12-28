@@ -50,6 +50,7 @@ class AttendanceCorrectionRequestServiceTest {
     @Mock private AttendanceCorrectionRepository attendanceCorrectionRepository;
     @Mock private EmployeeAccountRepository employeeAccountRepository;
     @Mock private AttendanceManagementService attendanceManagementService;
+    @Mock private AttendanceCalendarService calendarService;
     @Mock private AuditLogService auditLogService;
     @Mock private NotificationService notificationService;
 
@@ -67,6 +68,7 @@ class AttendanceCorrectionRequestServiceTest {
                 attendanceCorrectionRepository,
                 employeeAccountRepository,
                 attendanceManagementService,
+                calendarService,
                 auditLogService,
                 notificationService,
                 CLOCK
@@ -172,6 +174,84 @@ class AttendanceCorrectionRequestServiceTest {
     }
 
     @Test
+    void approveCorrectsOnlyTheTargetSessionAmongSeveralOnTheSameWorkday() {
+        AttendanceSession earlier = new AttendanceSession();
+        earlier.setId(700L);
+        earlier.setEmployee(employee);
+        earlier.setWorkday(WORKDAY);
+        earlier.setClockInAtUtc(LocalDateTime.of(2026, 12, 5, 3, 30));
+        earlier.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 7, 30));
+        AttendanceSession later = new AttendanceSession();
+        later.setId(702L);
+        later.setEmployee(employee);
+        later.setWorkday(WORKDAY);
+        later.setClockInAtUtc(LocalDateTime.of(2026, 12, 5, 13, 30));
+        later.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 17, 30));
+
+        AttendanceCorrectionRequest request = pending(
+                CorrectionRequestType.INCORRECT_CLOCK_OUT,
+                LocalDateTime.of(2026, 12, 5, 13, 0),
+                null
+        );
+        request.setAttendanceSession(session);
+        when(requestRepository.findByIdForUpdate(REQUEST_ID)).thenReturn(Optional.of(request));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                .thenReturn(List.of());
+        when(attendanceManagementService.reevaluateAttendance(any(), any(), any()))
+                .thenReturn(new AttendanceManagementService.AttendanceEvaluation(
+                        AttendanceDayStatus.PRESENT, false, null, "1.1", 30600, 0));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(requestRepository.saveAndFlush(any(AttendanceCorrectionRequest.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(employeeAccountRepository.getReferenceById(ADMIN_ID)).thenReturn(admin);
+
+        var response = service.decide(
+                ADMIN_ID, REQUEST_ID, new CorrectionDecisionRequest(CorrectionRequestStatus.APPROVED, "Verified"));
+
+        assertThat(response.status()).isEqualTo(CorrectionRequestStatus.APPROVED);
+        assertThat(session.getClockOutAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 5, 13, 0));
+        assertThat(earlier.getClockOutAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 5, 7, 30));
+        assertThat(later.getClockOutAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 5, 17, 30));
+        verify(attendanceSessionRepository).saveAndFlush(session);
+        verify(attendanceCorrectionRepository).save(any(AttendanceCorrection.class));
+    }
+
+    @Test
+    void approveCanMoveASessionToADateThatAlreadyHasSessionsForFlexibleSchedules() {
+        LocalDate targetWorkday = LocalDate.of(2026, 12, 6);
+        AttendanceCorrectionRequest request = pending(
+                CorrectionRequestType.INCORRECT_ATTENDANCE_DATE, null, null);
+        request.setRequestedWorkday(targetWorkday);
+        when(requestRepository.findByIdForUpdate(REQUEST_ID)).thenReturn(Optional.of(request));
+        when(employeeAccountRepository.findByIdForUpdate(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+        when(calendarService.scheduleFor(EMPLOYEE_ID, targetWorkday)).thenReturn(flexibleSchedule());
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(SESSION_ID))
+                .thenReturn(List.of());
+        when(attendanceManagementService.reevaluateAttendance(any(), any(), any()))
+                .thenReturn(new AttendanceManagementService.AttendanceEvaluation(
+                        AttendanceDayStatus.PRESENT, false, null, "1.1", 30600, 0));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(requestRepository.saveAndFlush(any(AttendanceCorrectionRequest.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(employeeAccountRepository.getReferenceById(ADMIN_ID)).thenReturn(admin);
+
+        var response = service.decide(
+                ADMIN_ID, REQUEST_ID, new CorrectionDecisionRequest(CorrectionRequestStatus.APPROVED, "Verified"));
+
+        assertThat(response.status()).isEqualTo(CorrectionRequestStatus.APPROVED);
+        assertThat(session.getWorkday()).isEqualTo(targetWorkday);
+    }
+
+    @Test
     void nobodyCanApproveTheirOwnRequest() {
         AttendanceCorrectionRequest request = pending(
                 CorrectionRequestType.INCORRECT_CLOCK_OUT,
@@ -230,6 +310,15 @@ class AttendanceCorrectionRequestServiceTest {
         request.setRequestedAtUtc(LocalDateTime.of(2026, 12, 5, 14, 0));
         request.setUpdatedAtUtc(LocalDateTime.of(2026, 12, 5, 14, 0));
         return request;
+    }
+
+    private com.likers.ams.schedule.api.ScheduleResponse flexibleSchedule() {
+        return new com.likers.ams.schedule.api.ScheduleResponse(
+                18L, "Flexible", com.likers.ams.schedule.ScheduleType.FLEXIBLE_DAILY,
+                null, null, 480, null, null, null, null,
+                List.of(1, 2, 3, 4, 5, 6, 7), true,
+                LocalDateTime.of(2026, 1, 1, 0, 0), LocalDateTime.of(2026, 1, 1, 0, 0)
+        );
     }
 
     private EmployeeAccount account(Long id, EmployeeRole role) {

@@ -440,6 +440,7 @@ public class AttendanceReportService {
             case DAILY -> anchorDate;
             case WEEKLY -> anchorDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
             case MONTHLY -> anchorDate.withDayOfMonth(1);
+            case YEARLY -> anchorDate.withDayOfYear(1);
         };
     }
 
@@ -448,6 +449,7 @@ public class AttendanceReportService {
             case DAILY -> from;
             case WEEKLY -> from.plusDays(6);
             case MONTHLY -> from.withDayOfMonth(from.lengthOfMonth());
+            case YEARLY -> from.withDayOfYear(from.lengthOfYear());
         };
     }
 

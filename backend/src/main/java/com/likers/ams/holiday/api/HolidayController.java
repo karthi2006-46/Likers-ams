@@ -48,8 +48,8 @@ public class HolidayController {
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public HolidayPageResponse list(
-            @RequestParam(required = false) Boolean active,
             @RequestParam(required = false) LocalDate fromDate,
             @RequestParam(required = false) LocalDate toDate,
             @PageableDefault(size = 20, sort = "holidayDate", direction = Sort.Direction.ASC) Pageable pageable
@@ -63,7 +63,7 @@ public class HolidayController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 pageable.getSort()
         );
-        return holidayManagementService.list(active, fromDate, toDate, boundedPage);
+        return holidayManagementService.list(fromDate, toDate, boundedPage);
     }
 
     @PostMapping

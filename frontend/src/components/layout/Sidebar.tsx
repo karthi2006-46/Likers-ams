@@ -4,34 +4,50 @@ import {
   PanelLeftOpen,
   X,
 } from 'lucide-react'
+import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { sectionsForRole, type AppRole } from '../../app/navigation'
 import { cn } from '../../lib/cn'
 import type { AuthenticatedUser } from '../../api/auth'
 import { Avatar } from '../ui/Avatar'
+import { Button } from '../ui/Button'
+import { Modal } from '../ui/Modal'
 import { Tooltip } from '../ui/Tooltip'
+
+const SIGN_OUT_MESSAGE =
+  "Today's work is completed. Signing out will close your attendance for today. Do you want to sign out?"
 
 export function Sidebar({
   collapsed,
   mobileOpen,
+  onClearSignOutError,
   onCloseMobile,
   onSignOut,
   onToggleCollapse,
+  signOutError,
   signingOut,
   unreadCount,
   user,
 }: {
   collapsed: boolean
   mobileOpen: boolean
+  onClearSignOutError?: () => void
   onCloseMobile: () => void
   onSignOut: () => void
   onToggleCollapse: () => void
+  signOutError?: string | null
   signingOut: boolean
   unreadCount: number
   user: AuthenticatedUser
 }) {
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const sections = sectionsForRole(user.role as AppRole)
   const roleLabel = user.role === 'ADMIN' ? 'Administrator' : 'Employee'
+
+  function closeDialog() {
+    setConfirmOpen(false)
+    onClearSignOutError?.()
+  }
 
   return (
     <aside
@@ -180,7 +196,7 @@ export function Sidebar({
               aria-label="Sign out"
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={signingOut}
-              onClick={onSignOut}
+              onClick={() => setConfirmOpen(true)}
               type="button"
             >
               <LogOut aria-hidden="true" className="size-4" />
@@ -188,6 +204,38 @@ export function Sidebar({
           </Tooltip>
         </div>
       </div>
+
+      <Modal
+        description={SIGN_OUT_MESSAGE}
+        footer={
+          <>
+            <Button disabled={signingOut} onClick={closeDialog} variant="secondary">
+              Cancel
+            </Button>
+            <Button
+              disabled={signingOut}
+              isLoading={signingOut}
+              onClick={() => onSignOut()}
+              variant="primary"
+            >
+              Sign out
+            </Button>
+          </>
+        }
+        onClose={closeDialog}
+        open={confirmOpen}
+        size="sm"
+        title="Sign out"
+      >
+        {signOutError && (
+          <p
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+            role="alert"
+          >
+            {signOutError}
+          </p>
+        )}
+      </Modal>
     </aside>
   )
 }

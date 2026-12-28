@@ -200,6 +200,18 @@ public class TaskTimerService {
                 });
     }
 
+    /** End-of-day auto close (Policy 4.1/4.8): stop a running timer at the auto-close moment. */
+    @Transactional
+    public void stopForAutoClose(Long employeeId, Long attendanceSessionId, LocalDateTime endedAtUtc) {
+        taskTimerRepository.findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(employeeId)
+                .ifPresent(timer -> {
+                    if (!timer.getAttendanceSession().getId().equals(attendanceSessionId)) {
+                        throw new TaskConflictException("The active task timer belongs to another attendance session.");
+                    }
+                    endTimer(timer, endedAtUtc, TaskTimerEndReason.AUTO_CLOSE, "TASK_TIMER_STOPPED_AT_AUTO_CLOSE");
+                });
+    }
+
     private void endTimer(
             TaskTimer timer,
             LocalDateTime endedAtUtc,

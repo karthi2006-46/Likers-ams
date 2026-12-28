@@ -38,11 +38,13 @@ public class CompanyPeriodResolver {
             case DAILY -> anchor;
             case WEEKLY -> anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
             case MONTHLY -> anchor.withDayOfMonth(1);
+            case YEARLY -> anchor.withDayOfYear(1);
         };
         LocalDate to = switch (effective) {
             case DAILY -> from;
             case WEEKLY -> from.plusDays(6);
             case MONTHLY -> from.withDayOfMonth(from.lengthOfMonth());
+            case YEARLY -> from.withDayOfYear(from.lengthOfYear());
         };
         return new ReportPeriodRange(effective, from, to, zone);
     }
@@ -57,9 +59,11 @@ public class CompanyPeriodResolver {
             if (from == null || to == null || from.isAfter(to)) {
                 throw new AttendanceHistoryValidationException("The report date range is invalid.");
             }
-            if (to.toEpochDay() - from.toEpochDay() > 92) {
+            // A leap year spans 366 days; the 92-day cap protects the other periods.
+            int maxDays = period == AttendanceReportPeriod.YEARLY ? 366 : 92;
+            if (to.toEpochDay() - from.toEpochDay() > maxDays) {
                 throw new AttendanceHistoryValidationException(
-                        "The report range is limited to 92 days.");
+                        "The report range is limited to " + maxDays + " days.");
             }
         }
 

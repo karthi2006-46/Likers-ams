@@ -14,17 +14,22 @@ export function PeriodFilter({
   onDateChange,
   onPeriodChange,
   period,
+  includeYearly = false,
 }: {
   date: string
   idPrefix?: string
   onDateChange: (value: string) => void
   onPeriodChange: (value: AttendanceReportPeriod) => void
   period: AttendanceReportPeriod
+  includeYearly?: boolean
 }) {
+  const options = includeYearly
+    ? [...periods, { id: 'YEARLY' as const, label: 'Yearly' }]
+    : periods
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div aria-label="Period" className="flex flex-wrap gap-1.5" role="group">
-        {periods.map((option) => (
+        {options.map((option) => (
           <button
             aria-pressed={period === option.id}
             className={

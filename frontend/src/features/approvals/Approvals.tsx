@@ -86,8 +86,8 @@ export default function Approvals() {
     queryFn: () => listAdminAttendanceReviews({ period, date, page: reviewPage, size: 100 }),
   })
   const extensions = useQuery({
-    queryKey: ['approvals', 'extensions', extensionPage],
-    queryFn: () => listAdminExtensionRequests(extensionPage),
+    queryKey: ['approvals', 'extensions', period, date, extensionPage],
+    queryFn: () => listAdminExtensionRequests(extensionPage, 100, period, date),
   })
   const decide = useMutation<unknown, Error, void>({
     mutationFn: () => {
@@ -217,11 +217,13 @@ export default function Approvals() {
             setDate(value)
             setCorrectionPage(0)
             setReviewPage(0)
+            setExtensionPage(0)
           }}
           onPeriodChange={(value) => {
             setPeriod(value)
             setCorrectionPage(0)
             setReviewPage(0)
+            setExtensionPage(0)
           }}
           period={period}
         />
@@ -245,36 +247,85 @@ export default function Approvals() {
                     action={<StatusBadge status={item.status} />}
                     description={`${formatWorkday(item.workday)} · ${correctionTypeLabels[item.type] ?? item.type} · requested ${formatDateTime(item.requestedAtUtc)}`}
                     icon={Clock3}
-                    title={`Correction #${item.id}`}
+                    title={`Correction #${item.id} · ${item.employeeName ?? 'Employee'}`}
                   />
                   <CardBody className="space-y-3">
-                    <p className="text-[13px] leading-5 text-slate-600">{item.reason}</p>
                     <dl className="grid gap-2 text-[12px] text-slate-600 sm:grid-cols-2">
-                      {item.requestedClockInAtUtc && (
-                        <div>
-                          <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested sign-in</dt>
-                          <dd className="tabular">{formatDateTime(item.requestedClockInAtUtc)}</dd>
-                        </div>
-                      )}
-                      {item.requestedClockOutAtUtc && (
-                        <div>
-                          <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested sign-out</dt>
-                          <dd className="tabular">{formatDateTime(item.requestedClockOutAtUtc)}</dd>
-                        </div>
-                      )}
-                      {item.requestedWorkday && (
-                        <div>
-                          <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested date</dt>
-                          <dd>{item.requestedWorkday}</dd>
-                        </div>
-                      )}
-                      {item.reviewerReason && (
-                        <div>
-                          <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Reviewer reason</dt>
-                          <dd>{item.reviewerReason}</dd>
-                        </div>
-                      )}
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Employee</dt>
+                        <dd>{item.employeeName ?? '—'} ({item.employeeCode ?? '—'})</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Department</dt>
+                        <dd>{item.department ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Request type</dt>
+                        <dd>{correctionTypeLabels[item.type] ?? item.type}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Date</dt>
+                        <dd>{formatWorkday(item.workday)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Original sign-in</dt>
+                        <dd className="tabular">{formatDateTime(item.originalClockInAtUtc ?? null)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested sign-in</dt>
+                        <dd className="tabular">{formatDateTime(item.requestedClockInAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Original sign-out</dt>
+                        <dd className="tabular">{formatDateTime(item.originalClockOutAtUtc ?? null)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested sign-out</dt>
+                        <dd className="tabular">{formatDateTime(item.requestedClockOutAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Original date</dt>
+                        <dd>{item.originalWorkday ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested date</dt>
+                        <dd>{item.requestedWorkday ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Original break</dt>
+                        <dd className="tabular">
+                          {formatDateTime(item.originalBreakStartedAtUtc ?? null)} –{' '}
+                          {formatDateTime(item.originalBreakEndedAtUtc ?? null)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested break</dt>
+                        <dd className="tabular">
+                          {formatDateTime(item.requestedBreakStartedAtUtc)} –{' '}
+                          {formatDateTime(item.requestedBreakEndedAtUtc)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested on</dt>
+                        <dd className="tabular">{formatDateTime(item.requestedAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Decided by</dt>
+                        <dd>{item.reviewedByName ?? (item.reviewedBy ? `#${item.reviewedBy}` : '—')}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Decided on</dt>
+                        <dd className="tabular">{formatDateTime(item.reviewedAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Admin reason</dt>
+                        <dd>{item.reviewerReason ?? '—'}</dd>
+                      </div>
                     </dl>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Reason</p>
+                      <p className="text-[13px] leading-5 text-slate-600">{item.reason}</p>
+                    </div>
                     {item.status === 'PENDING' && (
                       <div className="flex flex-wrap gap-2">
                         <Button
@@ -393,16 +444,55 @@ export default function Approvals() {
                     action={<StatusBadge status={item.status} />}
                     description={`Assignment #${item.taskAssignmentId} · ${item.requestedDays} day${item.requestedDays === 1 ? '' : 's'} requested · ${formatDateTime(item.requestedAtUtc)}`}
                     icon={ClipboardCheck}
-                    title={`Extension #${item.id}`}
+                    title={`Extension #${item.id} · ${item.employeeName ?? 'Employee'}`}
                   />
                   <CardBody className="space-y-3">
-                    <p className="text-[13px] leading-5 text-slate-600">{item.reason}</p>
-                    {item.effectiveDueOn && (
-                      <p className="text-[12px] text-slate-500">Effective due date: {item.effectiveDueOn}</p>
-                    )}
-                    {item.reviewerReason && (
-                      <p className="text-[12px] text-slate-500">Reviewer: {item.reviewerReason}</p>
-                    )}
+                    <dl className="grid gap-2 text-[12px] text-slate-600 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Employee</dt>
+                        <dd>{item.employeeName ?? '—'} ({item.employeeCode ?? '—'})</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Department</dt>
+                        <dd>{item.department ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Request type</dt>
+                        <dd>Due-date extension</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Task</dt>
+                        <dd>{item.taskTitleSnapshot ?? `Assignment #${item.taskAssignmentId}`}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested days</dt>
+                        <dd>{item.requestedDays}{item.approvedDays != null ? ` · ${item.approvedDays} approved` : ''}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Effective due date</dt>
+                        <dd>{item.effectiveDueOn ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested on</dt>
+                        <dd className="tabular">{formatDateTime(item.requestedAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Decided by</dt>
+                        <dd>{item.reviewedByName ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Decided on</dt>
+                        <dd className="tabular">{formatDateTime(item.reviewedAtUtc)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Admin reason</dt>
+                        <dd>{item.reviewerReason ?? '—'}</dd>
+                      </div>
+                    </dl>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Reason</p>
+                      <p className="text-[13px] leading-5 text-slate-600">{item.reason}</p>
+                    </div>
                     {item.status === 'PENDING' && (
                       <div className="flex flex-wrap gap-2">
                         <Button

@@ -20,12 +20,11 @@ public interface HolidayRepository extends JpaRepository<Holiday, Long> {
     @EntityGraph(attributePaths = {"scopes", "scopes.employee"})
     @Query("""
             select distinct holiday from Holiday holiday
-            where (:active is null or holiday.active = :active)
+            where holiday.active = true
               and (:fromDate is null or holiday.holidayDate >= :fromDate)
               and (:toDate is null or holiday.holidayDate <= :toDate)
             """)
     Page<Holiday> searchHolidays(
-            @Param("active") Boolean active,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate,
             Pageable pageable

@@ -163,12 +163,12 @@ export default function Notifications() {
           containerClassName="w-44"
           id="notification-read-filter"
           label="Read state"
-          onChange={(event) => setReadFilter(event.target.value as 'UNREAD' | 'READ' | 'ALL')}
+          onChange={(event) => setReadFilter(event.target.value as 'ALL' | 'READ' | 'UNREAD')}
           value={readFilter}
         >
-          <option value="UNREAD">Unread</option>
-          <option value="READ">Read</option>
           <option value="ALL">All</option>
+          <option value="READ">Read</option>
+          <option value="UNREAD">Unread</option>
         </SelectField>
       </div>
 

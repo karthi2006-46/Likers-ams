@@ -10,7 +10,7 @@ import {
 import {
   listAdminAttendanceReviews,
 } from '../../api/attendanceReviews'
-import { listAdminExtensionRequests } from '../../api/tasks'
+import { listAdminExtensionRequests, type TaskExtension } from '../../api/tasks'
 import Approvals from './Approvals'
 
 vi.mock('../../api/attendance', () => ({
@@ -47,6 +47,28 @@ function correction(overrides: Partial<CorrectionRequest> = {}): CorrectionReque
     reviewedBy: null,
     reviewedAtUtc: null,
     reviewerReason: null,
+    ...overrides,
+  }
+}
+
+function extension(overrides: Partial<TaskExtension> = {}): TaskExtension {
+  return {
+    id: 12,
+    taskAssignmentId: 901,
+    employeeId: 42,
+    employeeName: 'Ada Lovelace',
+    employeeCode: 'EMP-42',
+    department: 'Engineering',
+    reviewedByName: 'Admin User',
+    taskTitleSnapshot: 'Prepare release notes',
+    requestedDays: 3,
+    approvedDays: 2,
+    reason: 'Blocked by client',
+    status: 'APPROVED',
+    reviewerReason: 'Approved two days',
+    requestedAtUtc: '2026-12-02T10:00:00',
+    reviewedAtUtc: '2026-12-03T11:00:00',
+    effectiveDueOn: '2026-12-12',
     ...overrides,
   }
 }
@@ -139,6 +161,59 @@ describe('approvals', () => {
         7,
         'APPROVED',
         'Verified against the timesheet',
+      ),
+    )
+  })
+
+  it('shows full correction details per row', async () => {
+    vi.mocked(listAdminCorrections).mockResolvedValue(page([correction({
+      employeeName: 'Ada Lovelace',
+      employeeCode: 'EMP-42',
+      department: 'Engineering',
+      originalClockInAtUtc: '2026-12-02T09:00:00',
+      originalClockOutAtUtc: '2026-12-02T17:00:00',
+      requestedClockOutAtUtc: '2026-12-02T18:00:00',
+      reviewedBy: 9,
+      reviewedByName: 'Admin User',
+      reviewedAtUtc: '2026-12-03T11:00:00',
+      reviewerReason: 'Verified with badge data',
+    })]))
+    vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
+
+    renderPage()
+
+    expect(await screen.findByText(/Correction #7 · Ada Lovelace/)).toBeInTheDocument()
+    expect(screen.getByText(/EMP-42/)).toBeInTheDocument()
+    expect(screen.getByText('Engineering')).toBeInTheDocument()
+    expect(screen.getByText('Incorrect sign-out')).toBeInTheDocument()
+    expect(screen.getByText('Original sign-out')).toBeInTheDocument()
+    expect(screen.getByText('Requested sign-out')).toBeInTheDocument()
+    expect(screen.getByText('Decided by')).toBeInTheDocument()
+    expect(screen.getByText('Admin User')).toBeInTheDocument()
+    expect(screen.getByText('Verified with badge data')).toBeInTheDocument()
+  })
+
+  it('shows full extension details and sends the selected period', async () => {
+    const user = userEvent.setup()
+    vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
+    vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([extension()]))
+
+    renderPage()
+
+    await user.click(await screen.findByRole('tab', { name: /Extensions/ }))
+    expect(await screen.findByText(/Extension #12 · Ada Lovelace/)).toBeInTheDocument()
+    expect(screen.getByText('Prepare release notes')).toBeInTheDocument()
+    expect(screen.getByText('Approved two days')).toBeInTheDocument()
+    expect(screen.getByText('Admin User')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Monthly' }))
+
+    await waitFor(() =>
+      expect(listAdminExtensionRequests).toHaveBeenLastCalledWith(
+        0,
+        100,
+        'MONTHLY',
+        expect.any(String),
       ),
     )
   })

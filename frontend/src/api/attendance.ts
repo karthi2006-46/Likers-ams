@@ -95,11 +95,19 @@ export type CorrectionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CAN
 export interface CorrectionRequest {
   id: number
   employeeId: number
+  employeeName?: string | null
+  employeeCode?: string | null
+  department?: string | null
   attendanceSessionId: number
   workday: string
   type: CorrectionRequestType
   status: CorrectionRequestStatus
   reason: string
+  originalWorkday?: string | null
+  originalClockInAtUtc?: string | null
+  originalClockOutAtUtc?: string | null
+  originalBreakStartedAtUtc?: string | null
+  originalBreakEndedAtUtc?: string | null
   requestedClockInAtUtc: string | null
   requestedClockOutAtUtc: string | null
   requestedWorkday: string | null
@@ -108,6 +116,7 @@ export interface CorrectionRequest {
   requestedBreakEndedAtUtc: string | null
   requestedAtUtc: string
   reviewedBy: number | null
+  reviewedByName?: string | null
   reviewedAtUtc: string | null
   reviewerReason: string | null
 }

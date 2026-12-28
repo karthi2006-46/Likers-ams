@@ -11,11 +11,13 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 
 export function ApplicationLayout({
+  onClearSignOutError,
   onSignOut,
   signingOut,
   signOutError,
   user,
 }: {
+  onClearSignOutError?: () => void
   onSignOut: () => void
   signingOut: boolean
   signOutError?: string | null
@@ -65,9 +67,11 @@ export function ApplicationLayout({
         <Sidebar
           collapsed={collapsed}
           mobileOpen={mobileOpen}
+          onClearSignOutError={onClearSignOutError}
           onCloseMobile={() => setMobileOpen(false)}
           onSignOut={onSignOut}
           onToggleCollapse={() => setCollapsed((current) => !current)}
+          signOutError={signOutError}
           signingOut={signingOut}
           unreadCount={unreadCount}
           user={user}
@@ -93,8 +97,6 @@ export function ApplicationLayout({
           <Topbar
             onOpenMobileNav={() => setMobileOpen(true)}
             onOpenSearch={() => setSearchOpen(true)}
-            onSignOut={onSignOut}
-            signingOut={signingOut}
             user={user}
           />
           <main
@@ -102,14 +104,6 @@ export function ApplicationLayout({
             id="main-content"
             tabIndex={-1}
           >
-            {signOutError && (
-              <div
-                className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
-                role="alert"
-              >
-                {signOutError}
-              </div>
-            )}
             <Outlet />
           </main>
           <footer className="mt-auto border-t border-slate-200/80 px-4 py-5 text-xs text-slate-500 sm:px-6 lg:px-8">

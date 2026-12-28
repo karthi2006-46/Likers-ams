@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface TaskExtensionRequestRepository extends JpaRepository<TaskExtensionRequest, Long> {
@@ -20,4 +22,17 @@ public interface TaskExtensionRequestRepository extends JpaRepository<TaskExtens
     Page<TaskExtensionRequest> findAllByOrderByRequestedAtUtcDesc(Pageable pageable);
 
     boolean existsByTaskAssignment_IdAndStatus(Long taskAssignmentId, TaskExtensionStatus status);
+
+    List<TaskExtensionRequest> findByTaskAssignment_IdOrderByRequestedAtUtcAsc(Long taskAssignmentId);
+
+    @Query("""
+            select request from TaskExtensionRequest request
+            where request.requestedAtUtc >= :fromUtc
+              and request.requestedAtUtc < :toUtcExclusive
+            """)
+    Page<TaskExtensionRequest> findAdminInRange(
+            @Param("fromUtc") LocalDateTime fromUtc,
+            @Param("toUtcExclusive") LocalDateTime toUtcExclusive,
+            Pageable pageable
+    );
 }

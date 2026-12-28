@@ -18,14 +18,10 @@ import { ProfileDropdown } from './ProfileDropdown'
 export function Topbar({
   onOpenMobileNav,
   onOpenSearch,
-  onSignOut,
-  signingOut,
   user,
 }: {
   onOpenMobileNav: () => void
   onOpenSearch: () => void
-  onSignOut: () => void
-  signingOut: boolean
   user: AuthenticatedUser
 }) {
   const location = useLocation()
@@ -179,7 +175,7 @@ export function Topbar({
 
           <span aria-hidden="true" className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" />
 
-          <ProfileDropdown onSignOut={onSignOut} signingOut={signingOut} user={user} />
+          <ProfileDropdown user={user} />
         </div>
       </div>
     </header>

@@ -9,6 +9,7 @@ import com.likers.ams.auth.EmployeeAccountRepository;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.employee.EmployeeNotFoundException;
 import com.likers.ams.notification.NotificationService;
+import com.likers.ams.schedule.ScheduleType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -36,6 +37,7 @@ public class AttendanceCorrectionRequestService {
     private final AttendanceCorrectionRepository attendanceCorrectionRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final AttendanceManagementService attendanceManagementService;
+    private final AttendanceCalendarService calendarService;
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
     private final Clock clock;
@@ -47,6 +49,7 @@ public class AttendanceCorrectionRequestService {
             AttendanceCorrectionRepository attendanceCorrectionRepository,
             EmployeeAccountRepository employeeAccountRepository,
             AttendanceManagementService attendanceManagementService,
+            AttendanceCalendarService calendarService,
             AuditLogService auditLogService,
             NotificationService notificationService,
             Clock clock
@@ -57,6 +60,7 @@ public class AttendanceCorrectionRequestService {
         this.attendanceCorrectionRepository = attendanceCorrectionRepository;
         this.employeeAccountRepository = employeeAccountRepository;
         this.attendanceManagementService = attendanceManagementService;
+        this.calendarService = calendarService;
         this.auditLogService = auditLogService;
         this.notificationService = notificationService;
         this.clock = clock;
@@ -119,13 +123,13 @@ public class AttendanceCorrectionRequestService {
                     "CORRECTION_SUBMITTED:" + saved.getId()
             );
         }
-        return CorrectionRequestResponse.from(saved);
+        return toResponse(saved);
     }
 
     @Transactional(readOnly = true)
     public Page<CorrectionRequestResponse> myRequests(Long employeeId, Pageable pageable) {
         return requestRepository.findByEmployee_IdOrderByRequestedAtUtcDesc(employeeId, pageable)
-                .map(CorrectionRequestResponse::from);
+                .map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -135,7 +139,14 @@ public class AttendanceCorrectionRequestService {
             Pageable pageable
     ) {
         return requestRepository.findAdminInRange(fromUtc, toUtcExclusive, pageable)
-                .map(CorrectionRequestResponse::from);
+                .map(this::toResponse);
+    }
+
+    private CorrectionRequestResponse toResponse(AttendanceCorrectionRequest request) {
+        AttendanceBreak originalBreak = request.getBreakId() == null
+                ? null
+                : attendanceBreakRepository.findById(request.getBreakId()).orElse(null);
+        return CorrectionRequestResponse.from(request, originalBreak);
     }
 
     @Transactional
@@ -159,7 +170,7 @@ public class AttendanceCorrectionRequestService {
                 Map.of("status", CorrectionRequestStatus.PENDING),
                 Map.of("status", CorrectionRequestStatus.CANCELLED)
         );
-        return CorrectionRequestResponse.from(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -207,7 +218,7 @@ public class AttendanceCorrectionRequestService {
                     Map.of("status", CorrectionRequestStatus.REJECTED, "reason", reason),
                     reason
             );
-            return CorrectionRequestResponse.from(saved);
+            return toResponse(saved);
         }
 
         Long employeeId = request.getEmployee().getId();
@@ -255,7 +266,7 @@ public class AttendanceCorrectionRequestService {
                 "Your correction request was approved: " + reason,
                 "CORRECTION_APPROVED:" + saved.getId()
         );
-        return CorrectionRequestResponse.from(saved);
+        return toResponse(saved);
     }
 
     private void validateSubmission(
@@ -343,8 +354,12 @@ public class AttendanceCorrectionRequestService {
                 attendanceBreakRepository.save(attendanceBreak);
             }
             case INCORRECT_ATTENDANCE_DATE -> {
-                if (attendanceSessionRepository.existsByEmployee_IdAndWorkday(
-                        session.getEmployee().getId(), request.getRequestedWorkday())) {
+                // FIXED allows one session per workday; FLEXIBLE allows several.
+                var schedule = calendarService.scheduleFor(
+                        session.getEmployee().getId(), request.getRequestedWorkday());
+                if ((schedule == null || schedule.scheduleType() == ScheduleType.FIXED)
+                        && attendanceSessionRepository.existsByEmployee_IdAndWorkday(
+                                session.getEmployee().getId(), request.getRequestedWorkday())) {
                     throw new AttendanceConflictException(
                             "An attendance session already exists on the requested date.");
                 }

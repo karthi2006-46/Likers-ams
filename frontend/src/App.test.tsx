@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -390,9 +390,31 @@ describe('authentication flow', () => {
     renderApp()
 
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent(
+      "Today's work is completed. Signing out will close your attendance for today. Do you want to sign out?",
+    )
+    expect(logout).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }))
 
     expect(logout).toHaveBeenCalledOnce()
     expect(await screen.findByRole('heading', { name: 'Sign in to Likers AMS' })).toBeInTheDocument()
+  })
+
+  it('does not call sign out when the dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'employee-1',
+      role: 'EMPLOYEE',
+      mustChangePassword: false,
+    })
+    renderApp()
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    expect(logout).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('clears the local session when sign-out discovers an expired server session', async () => {    const user = userEvent.setup()
@@ -407,6 +429,7 @@ describe('authentication flow', () => {
     renderApp()
 
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign out' }))
 
     expect(await screen.findByRole('heading', { name: 'Sign in to Likers AMS' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Your session expired. Sign in again.')
@@ -420,13 +443,23 @@ describe('authentication flow', () => {
       mustChangePassword: false,
     })
     vi.mocked(logout).mockRejectedValue({
-      response: { status: 409, data: { code: 'ATTENDANCE_CONFLICT' } },
+      response: {
+        status: 409,
+        data: {
+          code: 'ATTENDANCE_CONFLICT',
+          message: 'End the active break before Clock Out.',
+        },
+      },
     })
     renderApp()
 
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('End your break first')
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'End the active break before Clock Out.',
+    )
     expect(screen.queryByRole('heading', { name: 'Sign in to Likers AMS' })).not.toBeInTheDocument()
   })
 

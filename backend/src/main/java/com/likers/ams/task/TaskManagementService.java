@@ -5,15 +5,24 @@ import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.employee.EmployeeNotFoundException;
+import com.likers.ams.report.AttendanceReportPeriod;
+import com.likers.ams.report.CompanyPeriodResolver;
+import com.likers.ams.task.api.AdminTaskResponse;
+import com.likers.ams.task.api.CompletedTaskExtensionResponse;
+import com.likers.ams.task.api.CompletedTaskResponse;
+import com.likers.ams.task.api.TaskAssignmentPageResponse;
 import com.likers.ams.task.api.TaskAssignmentRequest;
 import com.likers.ams.task.api.TaskAssignmentResponse;
+import com.likers.ams.task.api.TaskAssignmentTabCounts;
 import com.likers.ams.task.api.TaskCommentResponse;
 import com.likers.ams.task.api.TaskDefinitionRequest;
 import com.likers.ams.task.api.TaskPageResponse;
 import com.likers.ams.task.api.TaskResponse;
 import com.likers.ams.task.api.TaskTimerResponse;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,7 +31,9 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -31,6 +42,7 @@ public class TaskManagementService {
 
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
+    private final TaskExtensionRequestRepository taskExtensionRequestRepository;
     private final TaskCommentRepository taskCommentRepository;
     private final TaskTimerRepository taskTimerRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
@@ -38,20 +50,24 @@ public class TaskManagementService {
     private final com.likers.ams.notification.NotificationService notificationService;
     private final Clock clock;
     private final String companyTimeZone;
+    private final CompanyPeriodResolver companyPeriodResolver;
 
     public TaskManagementService(
             TaskRepository taskRepository,
             TaskAssignmentRepository taskAssignmentRepository,
+            TaskExtensionRequestRepository taskExtensionRequestRepository,
             TaskCommentRepository taskCommentRepository,
             TaskTimerRepository taskTimerRepository,
             EmployeeAccountRepository employeeAccountRepository,
             AuditLogService auditLogService,
             com.likers.ams.notification.NotificationService notificationService,
             Clock clock,
-            @org.springframework.beans.factory.annotation.Value("${ams.company-time-zone:}") String companyTimeZone
+            @org.springframework.beans.factory.annotation.Value("${ams.company-time-zone:}") String companyTimeZone,
+            CompanyPeriodResolver companyPeriodResolver
     ) {
         this.taskRepository = taskRepository;
         this.taskAssignmentRepository = taskAssignmentRepository;
+        this.taskExtensionRequestRepository = taskExtensionRequestRepository;
         this.taskCommentRepository = taskCommentRepository;
         this.taskTimerRepository = taskTimerRepository;
         this.employeeAccountRepository = employeeAccountRepository;
@@ -59,15 +75,38 @@ public class TaskManagementService {
         this.notificationService = notificationService;
         this.clock = clock;
         this.companyTimeZone = companyTimeZone;
+        this.companyPeriodResolver = companyPeriodResolver;
     }
 
     @Transactional(readOnly = true)
-    public TaskPageResponse<TaskResponse> listTasks(boolean archived, Pageable pageable) {
-        return TaskPageResponse.from(taskRepository.findByArchived(archived, pageable).map(this::toTaskResponse));
+    public TaskPageResponse<AdminTaskResponse> listTasks(AttendanceReportPeriod period, LocalDate date, Pageable pageable) {
+        CompanyPeriodResolver.ReportPeriodRange range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        List<Task> tasks = taskRepository.findAllByArchived(false);
+        List<TaskAssignment> assignments = tasks.isEmpty()
+                ? List.of()
+                : taskAssignmentRepository.findByTask_IdIn(tasks.stream().map(Task::getId).toList());
+        Map<Long, TaskAssignment> byTask = new LinkedHashMap<>();
+        for (TaskAssignment assignment : assignments) {
+            byTask.putIfAbsent(assignment.getTask().getId(), assignment);
+        }
+        List<AdminTaskResponse> content = tasks.stream()
+                .map(task -> toAdminTaskResponse(task, byTask.get(task.getId())))
+                .toList();
+        int start = Math.min((int) pageable.getOffset(), content.size());
+        int end = Math.min(start + pageable.getPageSize(), content.size());
+        List<AdminTaskResponse> pageContent = content.subList(start, end);
+        return new TaskPageResponse<>(
+                pageContent,
+                pageable.getPageNumber(),
+                pageable.getPageSize(),
+                content.size(),
+                content.isEmpty() ? 0 : (content.size() + pageable.getPageSize() - 1) / pageable.getPageSize()
+        );
     }
 
     @Transactional
-    public TaskResponse create(TaskDefinitionRequest request, Long actorId) {
+    public AdminTaskResponse create(TaskDefinitionRequest request, Long actorId) {
         validateDefinition(request);
         LocalDateTime now = utcNow();
         Task task = new Task();
@@ -85,16 +124,16 @@ public class TaskManagementService {
                 null,
                 taskSnapshot(saved)
         );
-        return toTaskResponse(saved);
+        return toAdminTaskResponse(saved, null);
     }
 
     @Transactional
-    public TaskResponse update(Long taskId, TaskDefinitionRequest request, Long actorId) {
+    public AdminTaskResponse update(Long taskId, TaskDefinitionRequest request, Long actorId) {
         validateDefinition(request);
         Task task = taskRepository.findByIdForUpdate(taskId)
                 .orElseThrow(() -> new TaskNotFoundException(taskId));
-        if (task.isArchived()) {
-            throw new TaskConflictException("An archived task cannot be edited.");
+        if (task.isArchived() || isTaskCompleted(task)) {
+            throw new TaskConflictException("A completed or archived task cannot be edited.");
         }
 
         Map<String, Object> before = taskSnapshot(task);
@@ -109,33 +148,12 @@ public class TaskManagementService {
                 before,
                 taskSnapshot(saved)
         );
-        return toTaskResponse(saved);
+        return toAdminTaskResponse(saved, null);
     }
 
-    @Transactional
-    public TaskResponse archive(Long taskId, Long actorId) {
-        Task task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new TaskNotFoundException(taskId));
-        if (task.isArchived()) {
-            return toTaskResponse(task);
-        }
-        if (taskTimerRepository.existsByTaskAssignment_Task_IdAndEndedAtUtcIsNull(taskId)) {
-            throw new TaskConflictException("A task with a running timer cannot be archived.");
-        }
-
-        Map<String, Object> before = taskSnapshot(task);
-        task.setArchived(true);
-        task.setUpdatedAtUtc(utcNow());
-        Task saved = taskRepository.save(task);
-        auditLogService.record(
-                actorId,
-                "TASK_ARCHIVED",
-                "TASK",
-                saved.getId().toString(),
-                before,
-                taskSnapshot(saved)
-        );
-        return toTaskResponse(saved);
+    private boolean isTaskCompleted(Task task) {
+        return taskAssignmentRepository.findByTask_Id(task.getId()).stream()
+                .anyMatch(TaskAssignment::isCompleted);
     }
 
     @Transactional
@@ -155,6 +173,10 @@ public class TaskManagementService {
                 .orElseThrow(() -> new TaskNotFoundException(taskId));
         if (task.isArchived()) {
             throw new TaskConflictException("An archived task cannot receive new assignments.");
+        }
+        if (!taskAssignmentRepository.findByTask_Id(task.getId()).isEmpty()) {
+            throw new TaskConflictException(
+                    "This task already has an assignment and cannot be assigned again.");
         }
         validateScheduledDate(task, request.scheduledFor());
 
@@ -181,7 +203,7 @@ public class TaskManagementService {
     }
 
     @Transactional(readOnly = true)
-    public TaskPageResponse<TaskAssignmentResponse> listAssignments(Long taskId, Pageable pageable) {
+    public TaskPageResponse<TaskAssignmentResponse> listTaskAssignments(Long taskId, Pageable pageable) {
         if (!taskRepository.existsById(taskId)) {
             throw new TaskNotFoundException(taskId);
         }
@@ -189,12 +211,77 @@ public class TaskManagementService {
                 taskAssignmentRepository.findByTask_Id(taskId, pageable).map(this::toAssignmentResponse)
         );
     }
+    @Transactional(readOnly = true)
+    public TaskAssignmentPageResponse listAssignments(
+            Long taskId,
+            TaskAssignmentTab tab,
+            AttendanceReportPeriod period,
+            LocalDate date,
+            Pageable pageable
+    ) {
+        // taskId is null on the admin tabs page, which means "all tasks"
+        if (taskId != null && !taskRepository.existsById(taskId)) {
+            throw new TaskNotFoundException(taskId);
+        }
+        return assignmentTabPage(null, taskId, tab, period, date, pageable);
+    }
 
     @Transactional(readOnly = true)
-    public TaskPageResponse<TaskAssignmentResponse> myAssignments(Long employeeId, Pageable pageable) {
-        return TaskPageResponse.from(
-                taskAssignmentRepository.findByEmployee_Id(employeeId, pageable).map(this::toAssignmentResponse)
+    public TaskAssignmentPageResponse myAssignments(
+            Long employeeId,
+            TaskAssignmentTab tab,
+            AttendanceReportPeriod period,
+            LocalDate date,
+            Pageable pageable
+    ) {
+        return assignmentTabPage(employeeId, null, tab, period, date, pageable);
+    }
+
+    private TaskAssignmentPageResponse assignmentTabPage(
+            Long employeeId,
+            Long taskId,
+            TaskAssignmentTab tab,
+            AttendanceReportPeriod period,
+            LocalDate date,
+            Pageable pageable
+    ) {
+        TaskAssignmentTab effectiveTab = tab == null ? TaskAssignmentTab.IN_PROGRESS : tab;
+        CompanyPeriodResolver.ReportPeriodRange range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        LocalDate today = LocalDate.ofInstant(clock.instant(), range.zone());
+        LocalDateTime fromUtc = range.fromUtcInclusive();
+        LocalDateTime toUtc = range.toUtcExclusive();
+        Pageable stablePage = stableAssignmentSort(pageable);
+        Page<TaskAssignment> page = switch (effectiveTab) {
+            case IN_PROGRESS -> taskAssignmentRepository.findInProgressTab(
+                    taskId, employeeId, range.to(), stablePage);
+            case EXTENSION_AND_DUE -> taskAssignmentRepository.findExtensionAndDueTab(
+                    taskId, employeeId, fromUtc, toUtc, today, stablePage);
+            case PENDING -> taskAssignmentRepository.findPendingTab(
+                    taskId, employeeId, range.to(), stablePage);
+        };
+        TaskAssignmentTabCounts counts = new TaskAssignmentTabCounts(
+                taskAssignmentRepository.countInProgressTab(taskId, employeeId, range.to()),
+                taskAssignmentRepository.countExtensionAndDueTab(taskId, employeeId, fromUtc, toUtc, today),
+                taskAssignmentRepository.countPendingTab(taskId, employeeId, range.to())
         );
+        return new TaskAssignmentPageResponse(
+                page.getContent().stream().map(this::toAssignmentResponse).toList(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                counts
+        );
+    }
+
+    /** Always ends the sort with the assignment id so pages cannot shuffle between requests. */
+    private Pageable stableAssignmentSort(Pageable pageable) {
+        List<Sort.Order> orders = new ArrayList<>(pageable.getSort().toList());
+        if (orders.stream().noneMatch(order -> order.getProperty().equals("id"))) {
+            orders.add(Sort.Order.asc("id"));
+        }
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by(orders));
     }
 
     @Transactional(readOnly = true)
@@ -264,27 +351,7 @@ public class TaskManagementService {
             throw new TaskConflictException("Only a TODO or IN_PROGRESS task can be marked as done.");
         }
         LocalDateTime now = utcNow();
-        for (TaskTimer timer : taskTimerRepository
-                .findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignment.getId())) {
-            if (timer.getEndedAtUtc() != null) {
-                continue;
-            }
-            if (!now.isAfter(timer.getStartedAtUtc())) {
-                throw new TaskConflictException("Timer stop must occur after timer start.");
-            }
-            Map<String, Object> timerBefore = timerSnapshot(timer);
-            timer.setEndedAtUtc(now);
-            timer.setEndReason(TaskTimerEndReason.MANUAL);
-            TaskTimer savedTimer = taskTimerRepository.saveAndFlush(timer);
-            auditLogService.record(
-                    actorId,
-                    "TASK_TIMER_STOPPED",
-                    "TASK_TIMER",
-                    savedTimer.getId().toString(),
-                    timerBefore,
-                    timerSnapshot(savedTimer)
-            );
-        }
+        stopRunningTimers(assignment, actorId, now, "TASK_TIMER_STOPPED");
 
         Map<String, Object> before = assignmentSnapshot(assignment);
         assignment.setStatus(TaskAssignmentStatus.DONE);
@@ -315,15 +382,29 @@ public class TaskManagementService {
         }
     }
 
-    /** Admin "Complete": accepts a submitted task and records who completed it and when. */
+    /**
+     * Admin "Complete" replaces Archive: any open assignment (TODO, IN_PROGRESS or
+     * waiting for check) can be finalized. It stops a running timer with MANUAL reason,
+     * sets server time and the authenticated admin, and is final.
+     */
     @Transactional
     public TaskAssignmentResponse completeAssignment(Long assignmentId, Long adminId) {
         TaskAssignment assignment = taskAssignmentRepository.findByIdForUpdate(assignmentId)
                 .orElseThrow(() -> new TaskNotFoundException(assignmentId));
-        requireAwaitingAdminCheck(assignment);
+        if (assignment.isCompleted()) {
+            throw new TaskConflictException("This task assignment is already completed.");
+        }
+        TaskAssignmentStatus current = assignment.getStatus();
+        if (current != TaskAssignmentStatus.TODO
+                && current != TaskAssignmentStatus.IN_PROGRESS
+                && !assignment.isAwaitingAdminCheck()) {
+            throw new TaskConflictException("Only an open task assignment can be completed.");
+        }
 
-        Map<String, Object> before = assignmentSnapshot(assignment);
         LocalDateTime now = utcNow();
+        stopRunningTimers(assignment, adminId, now, "TASK_TIMER_STOPPED");
+        Map<String, Object> before = assignmentSnapshot(assignment);
+        assignment.setStatus(TaskAssignmentStatus.DONE);
         assignment.setCompletedAtUtc(now);
         assignment.setCompletedBy(employeeAccountRepository.getReferenceById(adminId));
         assignment.setUpdatedAtUtc(now);
@@ -337,6 +418,49 @@ public class TaskManagementService {
                 assignmentSnapshot(saved)
         );
         return toAssignmentResponse(saved);
+    }
+
+    /** Read-only admin completed listing, including legacy archived tasks. */
+    @Transactional(readOnly = true)
+    public TaskPageResponse<CompletedTaskResponse> completedTasks(
+            AttendanceReportPeriod period,
+            LocalDate date,
+            Pageable pageable
+    ) {
+        CompanyPeriodResolver.ReportPeriodRange range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        Page<TaskAssignment> page = taskAssignmentRepository.findCompletedInPeriod(
+                range.fromUtcInclusive(), range.toUtcExclusive(), stableAssignmentSort(pageable));
+        return TaskPageResponse.from(page.map(this::toCompletedTaskResponse));
+    }
+
+    private void stopRunningTimers(
+            TaskAssignment assignment,
+            Long actorId,
+            LocalDateTime endedAtUtc,
+            String auditAction
+    ) {
+        for (TaskTimer timer : taskTimerRepository
+                .findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignment.getId())) {
+            if (timer.getEndedAtUtc() != null) {
+                continue;
+            }
+            if (!endedAtUtc.isAfter(timer.getStartedAtUtc())) {
+                throw new TaskConflictException("Timer stop must occur after timer start.");
+            }
+            Map<String, Object> timerBefore = timerSnapshot(timer);
+            timer.setEndedAtUtc(endedAtUtc);
+            timer.setEndReason(TaskTimerEndReason.MANUAL);
+            TaskTimer savedTimer = taskTimerRepository.saveAndFlush(timer);
+            auditLogService.record(
+                    actorId,
+                    auditAction,
+                    "TASK_TIMER",
+                    savedTimer.getId().toString(),
+                    timerBefore,
+                    timerSnapshot(savedTimer)
+            );
+        }
     }
 
     /** Admin "Send back": returns a submitted task to TODO with an optional note; timer history stays. */
@@ -520,8 +644,9 @@ public class TaskManagementService {
         task.setDueOn(request.dueOn());
     }
 
-    private TaskResponse toTaskResponse(Task task) {
-        return new TaskResponse(
+    private AdminTaskResponse toAdminTaskResponse(Task task, TaskAssignment assignment) {
+        EmployeeAccount employee = assignment == null ? null : assignment.getEmployee();
+        return new AdminTaskResponse(
                 task.getId(),
                 task.getTitle(),
                 task.getDescription(),
@@ -533,8 +658,59 @@ public class TaskManagementService {
                 task.isArchived(),
                 task.getCreatedBy().getId(),
                 task.getCreatedAtUtc(),
-                task.getUpdatedAtUtc()
+                task.getUpdatedAtUtc(),
+                assignment == null ? null : assignment.getId(),
+                employee == null ? null : employee.getId(),
+                employee == null ? null : fullName(employee),
+                employee == null ? null : employee.getEmployeeCode(),
+                assignment == null ? null : assignment.getStatus().name(),
+                assignment != null && assignment.isAwaitingAdminCheck(),
+                assignment != null && assignment.isCompleted()
         );
+    }
+
+    private CompletedTaskResponse toCompletedTaskResponse(TaskAssignment assignment) {
+        Task task = assignment.getTask();
+        EmployeeAccount employee = assignment.getEmployee();
+        EmployeeAccount completedBy = assignment.getCompletedBy();
+        List<CompletedTaskExtensionResponse> extensions = taskExtensionRequestRepository
+                .findByTaskAssignment_IdOrderByRequestedAtUtcAsc(assignment.getId()).stream()
+                .map(request -> new CompletedTaskExtensionResponse(
+                        request.getId(),
+                        request.getStatus(),
+                        request.getReason(),
+                        request.getReviewerReason(),
+                        request.getRequestedAtUtc(),
+                        request.getReviewedAtUtc()
+                ))
+                .toList();
+        return new CompletedTaskResponse(
+                assignment.getId(),
+                task.getId(),
+                assignment.getTaskTitleSnapshot(),
+                task.isArchived(),
+                employee.getId(),
+                fullName(employee),
+                employee.getEmployeeCode(),
+                task.getDueOn(),
+                assignment.getEffectiveDueOn(),
+                assignment.getCompletedAtUtc(),
+                completedBy == null ? null : completedBy.getId(),
+                completedBy == null ? null : fullName(completedBy),
+                totalWorkedSeconds(assignment.getId()),
+                assignment.getAdminNote(),
+                extensions
+        );
+    }
+
+    private String fullName(EmployeeAccount employee) {
+        return employee.getFirstName() + " " + employee.getLastName();
+    }
+
+    private long totalWorkedSeconds(Long assignmentId) {
+        return taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignmentId).stream()
+                .mapToLong(timer -> timerDuration(timer, clock.instant()))
+                .sum();
     }
 
     private TaskAssignmentResponse toAssignmentResponse(TaskAssignment assignment) {
@@ -573,7 +749,8 @@ public class TaskManagementService {
                 totalWorkedSeconds,
                 assignment.getCompletedAtUtc(),
                 assignment.getCompletedBy() == null ? null : assignment.getCompletedBy().getId(),
-                assignment.getAdminNote()
+                assignment.getAdminNote(),
+                assignment.isAwaitingAdminCheck()
         );
     }
 

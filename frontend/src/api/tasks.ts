@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { AttendanceReportPeriod } from './reports'
 
 export type TaskAssignmentStatus =
   | 'TODO'
@@ -36,6 +37,59 @@ export interface TaskDefinitionRequest {
   dueOn: string | null
 }
 
+export interface AdminTask extends TaskDefinition {
+  assignmentId: number | null
+  assignedEmployeeId: number | null
+  assignedEmployeeName: string | null
+  assignedEmployeeCode: string | null
+  assignmentStatus: TaskAssignmentStatus | null
+  awaitingAdminCheck: boolean
+  completed: boolean
+}
+
+export interface AdminTaskPage {
+  content: AdminTask[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+export interface CompletedTaskExtension {
+  id: number
+  status: TaskExtensionStatus
+  reason: string
+  reviewerReason: string | null
+  requestedAtUtc: string
+  reviewedAtUtc: string | null
+}
+
+export interface CompletedTask {
+  assignmentId: number
+  taskId: number
+  taskTitleSnapshot: string
+  archived: boolean
+  assignedEmployeeId: number
+  assignedEmployeeName: string
+  assignedEmployeeCode: string
+  dueOn: string | null
+  effectiveDueOn: string | null
+  completedAtUtc: string
+  completedBy: number | null
+  completedByName: string | null
+  totalWorkedSeconds: number
+  adminNote: string | null
+  extensionRequests: CompletedTaskExtension[]
+}
+
+export interface CompletedTaskPage {
+  content: CompletedTask[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
 export interface TaskDefinitionPage {
   content: TaskDefinition[]
   page: number
@@ -62,6 +116,18 @@ export interface TaskAssignment {
   effectiveDueOn: string | null
   overdue: boolean
   totalWorkedSeconds: number
+  completedAtUtc?: string | null
+  completedBy?: number | null
+  adminNote?: string | null
+  waitingForAdmin?: boolean
+}
+
+export type TaskAssignmentTab = 'IN_PROGRESS' | 'EXTENSION_AND_DUE' | 'PENDING'
+
+export interface TaskAssignmentTabCounts {
+  inProgress: number
+  extensionAndDue: number
+  pending: number
 }
 
 export interface TaskAssignmentPage {
@@ -70,11 +136,39 @@ export interface TaskAssignmentPage {
   size: number
   totalElements: number
   totalPages: number
+  tabCounts?: TaskAssignmentTabCounts
 }
 
-export async function listTasks(archived = false): Promise<TaskDefinitionPage> {
-  const { data } = await apiClient.get<TaskDefinitionPage>('/tasks', {
-    params: { archived, page: 0, size: 100, sort: 'updatedAtUtc,desc' },
+export interface TaskAssignmentFilters {
+  tab?: TaskAssignmentTab
+  period?: AttendanceReportPeriod
+  date?: string
+}
+
+export interface AdminTaskFilters {
+  period?: AttendanceReportPeriod
+  date?: string
+}
+
+export async function listTasks(filters: AdminTaskFilters = {}): Promise<AdminTaskPage> {
+  const { data } = await apiClient.get<AdminTaskPage>('/tasks', {
+    params: { page: 0, size: 100, sort: 'updatedAtUtc,desc', ...filters },
+  })
+  return data
+}
+
+export async function listCompletedTasks(filters: AdminTaskFilters = {}): Promise<CompletedTaskPage> {
+  const { data } = await apiClient.get<CompletedTaskPage>('/tasks/completed', {
+    params: { page: 0, size: 100, sort: 'completedAtUtc,desc', ...filters },
+  })
+  return data
+}
+
+export async function listAdminTabAssignments(
+  filters: TaskAssignmentFilters,
+): Promise<TaskAssignmentPage> {
+  const { data } = await apiClient.get<TaskAssignmentPage>('/tasks/tabs', {
+    params: { page: 0, size: 100, sort: 'scheduledFor,desc', ...filters },
   })
   return data
 }
@@ -89,15 +183,65 @@ export async function updateTask(taskId: number, request: TaskDefinitionRequest)
   return data
 }
 
-export async function archiveTask(taskId: number): Promise<TaskDefinition> {
-  const { data } = await apiClient.patch<TaskDefinition>(`/tasks/${taskId}/archive`)
-  return data
-}
-
 export async function listTaskAssignments(taskId: number): Promise<TaskAssignmentPage> {
   const { data } = await apiClient.get<TaskAssignmentPage>(`/tasks/${taskId}/assignments`, {
     params: { page: 0, size: 100, sort: 'scheduledFor,desc' },
   })
+  return data
+}
+
+export async function completeTaskAssignment(assignmentId: number): Promise<TaskAssignment> {
+  const { data } = await apiClient.post<TaskAssignment>(
+    `/tasks/assignments/${assignmentId}/complete`,
+  )
+  return data
+}
+
+export async function sendBackTaskAssignment(
+  assignmentId: number,
+  adminNote: string | null,
+): Promise<TaskAssignment> {
+  const { data } = await apiClient.post<TaskAssignment>(
+    `/tasks/assignments/${assignmentId}/send-back`,
+    { adminNote },
+  )
+  return data
+}
+
+export interface TaskComment {
+  id: number
+  taskAssignmentId: number
+  employeeId: number
+  employeeName: string
+  commentText: string
+  createdAtUtc: string
+}
+
+export interface TaskCommentPage {
+  content: TaskComment[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+export async function listAdminAssignmentComments(
+  assignmentId: number,
+): Promise<TaskCommentPage> {
+  const { data } = await apiClient.get<TaskCommentPage>(
+    `/tasks/assignments/${assignmentId}/comments`,
+    { params: { page: 0, size: 100, sort: 'createdAtUtc,desc' } },
+  )
+  return data
+}
+
+export async function listMyAssignmentComments(
+  assignmentId: number,
+): Promise<TaskCommentPage> {
+  const { data } = await apiClient.get<TaskCommentPage>(
+    `/employee/tasks/assignments/${assignmentId}/comments`,
+    { params: { page: 0, size: 100, sort: 'createdAtUtc,desc' } },
+  )
   return data
 }
 
@@ -123,6 +267,16 @@ export interface TaskTimer {
 export async function listMyTaskAssignments(): Promise<TaskAssignmentPage> {
   const { data } = await apiClient.get<TaskAssignmentPage>('/employee/tasks/assignments', {
     params: { page: 0, size: 100, sort: 'scheduledFor,desc' },
+  })
+  return data
+}
+
+/** Tab/period filtered "my assignments"; the server scopes rows to the principal. */
+export async function listMyTaskAssignmentsFiltered(
+  filters: TaskAssignmentFilters = {},
+): Promise<TaskAssignmentPage> {
+  const { data } = await apiClient.get<TaskAssignmentPage>('/employee/tasks/assignments', {
+    params: { page: 0, size: 100, sort: 'scheduledFor,desc', ...filters },
   })
   return data
 }
@@ -185,6 +339,11 @@ export interface TaskExtension {
   id: number
   taskAssignmentId: number
   employeeId: number
+  employeeName?: string | null
+  employeeCode?: string | null
+  department?: string | null
+  reviewedByName?: string | null
+  taskTitleSnapshot?: string | null
   requestedDays: number
   approvedDays: number | null
   reason: string
@@ -221,9 +380,14 @@ export async function listMyExtensionRequests(): Promise<TaskExtensionPage> {
   return data
 }
 
-export async function listAdminExtensionRequests(page = 0, size = 100): Promise<TaskExtensionPage> {
+export async function listAdminExtensionRequests(
+  page = 0,
+  size = 100,
+  period?: AttendanceReportPeriod,
+  date?: string,
+): Promise<TaskExtensionPage> {
   const { data } = await apiClient.get<TaskExtensionPage>('/tasks/extension-requests', {
-    params: { page, size },
+    params: { page, size, ...(period ? { period } : {}), ...(date ? { date } : {}) },
   })
   return data
 }

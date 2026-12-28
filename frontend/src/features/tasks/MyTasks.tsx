@@ -3,77 +3,98 @@ import {
   AlertTriangle,
   CheckCircle2,
   CheckSquare,
-  CircleDot,
   Clock3,
   History,
-  ListChecks,
+  MessageSquare,
   Play,
   Square,
   Timer,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { getTodayAttendance } from '../../api/attendance'
+import type { AttendanceReportPeriod } from '../../api/reports'
 import {
   getActiveTaskTimer,
   listAssignmentTimers,
+  listMyAssignmentComments,
   listMyExtensionRequests,
-  listMyTaskAssignments,
+  listMyTaskAssignmentsFiltered,
   requestTaskExtension,
   startTaskTimer,
   stopTaskTimer,
   updateMyTaskStatus,
   type TaskAssignment,
-  type TaskAssignmentStatus,
+  type TaskAssignmentTab,
 } from '../../api/tasks'
 import { Badge, StatusBadge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
-import { DashboardStatCard } from '../../components/ui/DashboardStatCard'
-import { DataTable } from '../../components/ui/DataTable'
-import { FilterDropdown } from '../../components/ui/FilterDropdown'
-import { TextInput, TextareaField } from '../../components/ui/Form'
-import { Modal } from '../../components/ui/Modal'
+import { DateField, TextareaField } from '../../components/ui/Form'
+import { ConfirmationDialog, Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { SearchInput } from '../../components/ui/SearchInput'
-import { ErrorState, PageLoading } from '../../components/ui/States'
+import { PeriodFilter } from '../../components/ui/PeriodFilter'
+import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
+import { TabPanel, Tabs, type TabDefinition } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/Toast'
 import { responseMessage } from '../../lib/errors'
-import { formatDuration, formatShortDate, formatTimestamp } from '../../lib/format'
+import {
+  formatDateTime,
+  formatDuration,
+  formatShortDate,
+  formatTimestamp,
+  todayInputValue,
+} from '../../lib/format'
 import { useLiveSeconds } from '../../lib/serverTime'
 
-const statuses: TaskAssignmentStatus[] = [
-  'TODO',
-  'IN_PROGRESS',
-  'ON_HOLD',
-  'DONE',
-  'CANCELLED',
-  'BLOCKED',
+const assignmentTabs: Array<{ id: TaskAssignmentTab; label: string; empty: string }> = [
+  {
+    id: 'IN_PROGRESS',
+    label: 'In Progress',
+    empty: 'Nothing is in progress for this period.',
+  },
+  {
+    id: 'EXTENSION_AND_DUE',
+    label: 'Extension Requests and Due',
+    empty: 'No pending extension requests and nothing overdue.',
+  },
+  {
+    id: 'PENDING',
+    label: 'Pending',
+    empty: 'No pending assignments for this period.',
+  },
 ]
 
-const statusLabels: Record<TaskAssignmentStatus, string> = {
-  TODO: 'To do',
-  IN_PROGRESS: 'In progress',
-  ON_HOLD: 'On hold',
-  DONE: 'Done',
-  CANCELLED: 'Cancelled',
-  BLOCKED: 'Blocked',
+function isWaitingForAdmin(task: TaskAssignment): boolean {
+  return task.waitingForAdmin === true || (task.status === 'DONE' && !task.completedAtUtc)
 }
 
-const statusOptions = [
-  { label: 'All tasks', value: 'ALL' },
-  { label: 'Open', value: 'OPEN' },
-  { label: 'Overdue', value: 'OVERDUE' },
-  ...statuses.map((status) => ({ label: statusLabels[status], value: status })),
-]
+function isCompleted(task: TaskAssignment): boolean {
+  return task.completedAtUtc != null
+}
+
+function shiftIsoDate(value: string, days: number): string {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10)
+}
+
+function daysBetweenIso(from: string, to: string): number {
+  const start = Date.parse(`${from}T00:00:00Z`)
+  const end = Date.parse(`${to}T00:00:00Z`)
+  if (Number.isNaN(start) || Number.isNaN(end)) return 0
+  return Math.round((end - start) / 86_400_000)
+}
 
 export default function MyTasks() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
-  const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('ALL')
+  const [tab, setTab] = useState<TaskAssignmentTab>('IN_PROGRESS')
+  const [period, setPeriod] = useState<AttendanceReportPeriod>('DAILY')
+  const [periodDate, setPeriodDate] = useState(todayInputValue())
+  const [doneTarget, setDoneTarget] = useState<TaskAssignment | null>(null)
   const [extensionTask, setExtensionTask] = useState<TaskAssignment | null>(null)
-  const [extensionDays, setExtensionDays] = useState('1')
+  const [extensionDueDate, setExtensionDueDate] = useState('')
   const [extensionReason, setExtensionReason] = useState('')
+  const [detailsTask, setDetailsTask] = useState<TaskAssignment | null>(null)
   const [timersTask, setTimersTask] = useState<TaskAssignment | null>(null)
 
   const attendance = useQuery({
@@ -81,8 +102,8 @@ export default function MyTasks() {
     queryFn: getTodayAttendance,
   })
   const tasks = useQuery({
-    queryKey: ['tasks', 'mine'],
-    queryFn: listMyTaskAssignments,
+    queryKey: ['tasks', 'mine', tab, period, periodDate],
+    queryFn: () => listMyTaskAssignmentsFiltered({ tab, period, date: periodDate }),
   })
   const timer = useQuery({
     queryKey: ['task-timer', 'active'],
@@ -97,24 +118,34 @@ export default function MyTasks() {
     queryFn: () => listAssignmentTimers(timersTask!.id),
     enabled: timersTask != null,
   })
+  const comments = useQuery({
+    queryKey: ['tasks', 'my-comments', detailsTask?.id],
+    queryFn: () => listMyAssignmentComments(detailsTask!.id),
+    enabled: detailsTask != null,
+  })
 
   const liveTimerSeconds = useLiveSeconds(timer.data?.durationSeconds ?? 0, timer.data != null)
   const timezone = attendance.data?.timezoneId
 
   const statusChange = useMutation({
-    mutationFn: ({ id, status }: { id: number; status: TaskAssignmentStatus }) =>
+    mutationFn: ({ id, status }: { id: number; status: 'DONE' }) =>
       updateMyTaskStatus(id, status),
     onSuccess: async (updated) => {
-      await queryClient.invalidateQueries({ queryKey: ['tasks', 'mine'] })
+      setDoneTarget(null)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'mine'] }),
+        queryClient.invalidateQueries({ queryKey: ['task-timer', 'active'] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'timers'] }),
+      ])
       toast({
-        title: 'Task status updated',
-        description: `${updated.taskTitleSnapshot} is now ${statusLabels[updated.status].toLowerCase()}.`,
+        title: 'Task marked as done',
+        description: `${updated.taskTitleSnapshot} is waiting for the admin check.`,
         tone: 'success',
       })
     },
     onError: (error: unknown) => {
       toast({
-        title: 'Status could not be updated',
+        title: 'Task could not be marked as done',
         description: responseMessage(error, 'Refresh the task list and try again.'),
         tone: 'error',
       })
@@ -153,17 +184,27 @@ export default function MyTasks() {
     },
   })
 
+  const requestedDays =
+    extensionTask && extensionDueDate
+      ? daysBetweenIso(
+          extensionTask.effectiveDueOn ?? extensionTask.dueOn ?? '',
+          extensionDueDate,
+        )
+      : 0
   const extensionRequest = useMutation({
     mutationFn: () =>
       requestTaskExtension(extensionTask!.id, {
-        requestedDays: Number(extensionDays),
+        requestedDays,
         reason: extensionReason,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['tasks', 'extensions'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'extensions'] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks', 'mine'] }),
+      ])
       setExtensionTask(null)
       setExtensionReason('')
-      setExtensionDays('1')
+      setExtensionDueDate('')
       toast({
         title: 'Extension requested',
         description: 'An administrator will review the request.',
@@ -179,52 +220,45 @@ export default function MyTasks() {
     },
   })
 
-  const records = useMemo(() => tasks.data?.content ?? [], [tasks.data])
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase()
-    return records.filter((task) => {
-      const open = task.status !== 'DONE' && task.status !== 'CANCELLED'
-      const matchesStatus =
-        statusFilter === 'ALL'
-          ? true
-          : statusFilter === 'OPEN'
-            ? open
-            : statusFilter === 'OVERDUE'
-              ? task.overdue
-              : task.status === statusFilter
-      const matchesSearch =
-        !needle ||
-        `${task.taskTitleSnapshot} ${task.projectName ?? ''}`.toLowerCase().includes(needle)
-      return matchesStatus && matchesSearch
-    })
-  }, [records, search, statusFilter])
-
-  if (tasks.isPending || attendance.isPending) {
-    return <PageLoading label="Loading your tasks…" />
+  function openExtension(task: TaskAssignment) {
+    const due = task.effectiveDueOn ?? task.dueOn
+    setExtensionTask(task)
+    setExtensionDueDate(due ? shiftIsoDate(due, 1) : '')
+    setExtensionReason('')
   }
 
-  if (tasks.isError) {
-    return (
-      <div>
-        <PageHeader
-          description="Your assigned work, status and tracked time."
-          eyebrow="My work"
-          title="My tasks"
-        />
-        <ErrorState
-          description="Your task assignments could not be loaded. Check your connection and try again."
-          onRetry={() => void tasks.refetch()}
-          title="Tasks unavailable"
-        />
-      </div>
-    )
+  const records = tasks.data?.content ?? []
+  const tabCounts = tasks.data?.tabCounts
+  const tabCount = (value: TaskAssignmentTab): number => {
+    if (!tabCounts) return 0
+    switch (value) {
+      case 'IN_PROGRESS':
+        return tabCounts.inProgress
+      case 'EXTENSION_AND_DUE':
+        return tabCounts.extensionAndDue
+      case 'PENDING':
+        return tabCounts.pending
+    }
   }
-
-  const open = records.filter((task) => task.status !== 'DONE' && task.status !== 'CANCELLED')
-  const inProgress = records.filter((task) => task.status === 'IN_PROGRESS')
-  const done = records.filter((task) => task.status === 'DONE')
-  const overdue = records.filter((task) => task.overdue)
+  const tabDefinitions: TabDefinition[] = assignmentTabs.map((item) => ({
+    id: item.id,
+    label: item.label,
+    badge: (
+      <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 tabular">
+        {tabCount(item.id)}
+      </span>
+    ),
+  }))
+  const activeTab = assignmentTabs.find((item) => item.id === tab) ?? assignmentTabs[0]
+  const pendingExtensionIds = new Set(
+    (extensions.data?.content ?? [])
+      .filter((request) => request.status === 'PENDING')
+      .map((request) => request.taskAssignmentId),
+  )
   const canStartTimer = attendance.data?.state === 'WORKING' && !timer.data
+  const currentExtensionDue = extensionTask
+    ? (extensionTask.effectiveDueOn ?? extensionTask.dueOn)
+    : null
 
   return (
     <div>
@@ -236,7 +270,7 @@ export default function MyTasks() {
             </Button>
           ) : undefined
         }
-        description="Work assigned to you, with status changes, timers and extension requests recorded against the same attendance session."
+        description="Work assigned to you, with tabs, timers, completion and extension requests recorded against the same attendance session."
         eyebrow="My work"
         meta={
           <>
@@ -245,12 +279,6 @@ export default function MyTasks() {
               label={`Attendance · ${(attendance.data?.state ?? 'NOT_STARTED').replaceAll('_', ' ').toLowerCase()}`}
             />
             {timer.data && <StatusBadge status="IN_PROGRESS" label="Timer running" />}
-            {overdue.length > 0 && (
-              <Badge tone="danger">
-                <AlertTriangle aria-hidden="true" className="size-3.5" />
-                {overdue.length} overdue
-              </Badge>
-            )}
           </>
         }
         title="My tasks"
@@ -286,201 +314,179 @@ export default function MyTasks() {
         </section>
       )}
 
-      <section aria-label="Task summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <DashboardStatCard
-          detail="Assigned and not closed"
-          icon={ListChecks}
-          label="Open tasks"
-          tone="brand"
-          value={String(open.length)}
-        />
-        <DashboardStatCard
-          detail="Actively being worked"
-          icon={CircleDot}
-          label="In progress"
-          tone="info"
-          value={String(inProgress.length)}
-        />
-        <DashboardStatCard
-          detail="Completed assignments"
-          icon={CheckCircle2}
-          label="Done"
-          tone="success"
-          value={String(done.length)}
-        />
-        <DashboardStatCard
-          detail={overdue.length > 0 ? 'Past the effective due date' : 'Nothing past due'}
-          icon={AlertTriangle}
-          label="Overdue"
-          tone={overdue.length > 0 ? 'danger' : 'neutral'}
-          value={String(overdue.length)}
-        />
-      </section>
-
-      <Card className="mt-5">
+      <Card>
         <CardHeader
-          description="Search your assignments and narrow the list by status."
+          description="Every tab and period is filtered by the server for your account only."
           icon={CheckSquare}
-          title="Assignments"
+          title="My assignments"
         />
         <CardBody className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_13rem]">
-            <SearchInput
-              label="Search my tasks"
-              onValueChange={setSearch}
-              placeholder="Search task or project"
-              value={search}
-            />
-            <FilterDropdown
-              label="Status"
-              onChange={setStatusFilter}
-              options={statusOptions}
-              value={statusFilter}
-            />
-          </div>
-
-          <DataTable
-            caption="Your task assignments"
-            columns={[
-              {
-                id: 'task',
-                header: 'Task',
-                cell: (task: TaskAssignment) => (
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-[13px] font-semibold text-ink">{task.taskTitleSnapshot}</p>
-                      {task.overdue && <Badge tone="danger">Overdue</Badge>}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {task.projectName ?? 'No project'} · scheduled {formatShortDate(task.scheduledFor)}
-                      {task.effectiveDueOn ? ` · due ${formatShortDate(task.effectiveDueOn)}` : ''}
-                    </p>
-                    {task.description && (
-                      <p className="mt-1 line-clamp-2 max-w-md text-[11px] leading-4 text-slate-500">
-                        {task.description}
-                      </p>
-                    )}
-                  </div>
-                ),
-              },
-              {
-                id: 'priority',
-                header: 'Priority',
-                cell: (task: TaskAssignment) => <StatusBadge status={task.priority} />,
-              },
-              {
-                id: 'status',
-                header: 'Status',
-                cell: (task: TaskAssignment) => (
-                  <div className="flex items-center gap-2">
-                    <label className="sr-only" htmlFor={`task-status-${task.id}`}>
-                      Status for {task.taskTitleSnapshot}
-                    </label>
-                    <select
-                      className="min-h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-medium text-slate-700 shadow-sm transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={statusChange.isPending}
-                      id={`task-status-${task.id}`}
-                      onChange={(event) =>
-                        statusChange.mutate({
-                          id: task.id,
-                          status: event.target.value as TaskAssignmentStatus,
-                        })
-                      }
-                      value={task.status}
-                    >
-                      {statuses.map((status) => (
-                        <option key={status} value={status}>
-                          {statusLabels[status]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ),
-              },
-              {
-                id: 'time',
-                header: 'Tracked',
-                cell: (task: TaskAssignment) => (
-                  <div className="text-[12px] text-slate-600">
-                    <p className="font-semibold tabular">{formatDuration(task.totalWorkedSeconds)}</p>
-                    <button
-                      className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:text-brand-700"
-                      onClick={() => setTimersTask(task)}
-                      type="button"
-                    >
-                      <History aria-hidden="true" className="size-3" />
-                      Timers
-                    </button>
-                  </div>
-                ),
-              },
-              {
-                id: 'timer',
-                header: 'Timer',
-                cell: (task: TaskAssignment) =>
-                  timer.data?.taskAssignmentId === task.id ? (
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-semibold text-brand-700">
-                      <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-brand-500" />
-                      Running
-                    </span>
-                  ) : (
-                    <Button
-                      disabled={!canStartTimer || timerChange.isPending}
-                      icon={Play}
-                      onClick={() => timerChange.mutate({ assignmentId: task.id })}
-                      size="sm"
-                      variant="secondary"
-                    >
-                      Start
-                    </Button>
-                  ),
-              },
-              {
-                id: 'actions',
-                header: <span className="sr-only">Actions</span>,
-                className: 'text-right',
-                headerClassName: 'text-right',
-                cell: (task: TaskAssignment) => (
-                  <div className="flex justify-end gap-1">
-                    {task.status !== 'DONE' && task.status !== 'CANCELLED' && (
-                      <Button
-                        icon={CheckCircle2}
-                        onClick={() => statusChange.mutate({ id: task.id, status: 'DONE' })}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        Completed
-                      </Button>
-                    )}
-                    {task.overdue && (
-                      <Button
-                        icon={AlertTriangle}
-                        onClick={() => setExtensionTask(task)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        Request extension
-                      </Button>
-                    )}
-                  </div>
-                ),
-              },
-            ]}
-            data={filtered}
-            emptyDescription={
-              records.length === 0
-                ? 'An administrator can assign work to you. Assignments will appear here.'
-                : 'No task matches the current search and status filter.'
-            }
-            emptyIcon={CheckSquare}
-            emptyTitle={records.length === 0 ? 'No task assignments' : 'No matching tasks'}
-            getRowKey={(task) => task.id}
-            minWidthClassName="min-w-[1080px]"
+          <PeriodFilter
+            date={periodDate}
+            idPrefix="my-task-period"
+            onDateChange={setPeriodDate}
+            onPeriodChange={setPeriod}
+            period={period}
           />
-          <p className="text-xs leading-5 text-slate-500">
-            Start a task timer only while you are signed in and working. One timer can run at a
-            time; breaks and sign-out stop it automatically.
-          </p>
+
+          <Tabs
+            ariaLabel="My assignment tabs"
+            onChange={(id) => setTab(id as TaskAssignmentTab)}
+            tabs={tabDefinitions}
+            value={tab}
+          />
+
+          <TabPanel id={tab}>
+            {tasks.isPending ? (
+              <PageLoading label="Loading your tasks…" />
+            ) : tasks.isError ? (
+              <ErrorState
+                description="Your task assignments could not be loaded. Check your connection and try again."
+                onRetry={() => void tasks.refetch()}
+                title="Tasks unavailable"
+              />
+            ) : records.length === 0 ? (
+              <EmptyState
+                description={activeTab.empty}
+                icon={CheckSquare}
+                title={`No ${activeTab.label} assignments`}
+              />
+            ) : (
+              <ul className="space-y-3">
+                {records.map((task) => {
+                  const waiting = isWaitingForAdmin(task)
+                  const completed = isCompleted(task)
+                  const running = timer.data?.taskAssignmentId === task.id
+                  const actionable = !waiting && !completed
+                  const sentBack = task.status === 'TODO' && Boolean(task.adminNote)
+                  const hasPendingExtension = pendingExtensionIds.has(task.id)
+                  return (
+                    <li
+                      className="rounded-xl border border-slate-200 px-4 py-3"
+                      key={task.id}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-[13px] font-semibold text-ink">
+                              {task.taskTitleSnapshot}
+                            </p>
+                            <StatusBadge status={task.status} />
+                            {waiting && <Badge tone="warning">Waiting for admin check</Badge>}
+                            {completed && <Badge tone="success">Completed</Badge>}
+                            {sentBack && <Badge tone="warning">Sent back</Badge>}
+                            {hasPendingExtension && (
+                              <Badge tone="warning">Extension pending</Badge>
+                            )}
+                            {task.overdue && actionable && (
+                              <Badge tone="danger">Overdue</Badge>
+                            )}
+                          </div>
+                          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-slate-600">
+                            <span>{task.projectName ?? 'No project'}</span>
+                            <span>· scheduled {formatShortDate(task.scheduledFor)}</span>
+                            {task.effectiveDueOn ?? task.dueOn ? (
+                              <span>
+                                · due {formatShortDate(task.effectiveDueOn ?? task.dueOn!)}
+                              </span>
+                            ) : null}
+                            <span>·</span>
+                            <StatusBadge status={task.priority} />
+                            <span>
+                              ·{' '}
+                              <span className="font-semibold tabular">
+                                {formatDuration(task.totalWorkedSeconds)}
+                              </span>{' '}
+                              tracked
+                            </span>
+                          </p>
+                          {task.description && (
+                            <p className="mt-1 line-clamp-2 max-w-xl text-[11px] leading-4 text-slate-500">
+                              {task.description}
+                            </p>
+                          )}
+                          {task.adminNote && (
+                            <p className="mt-1 text-[11px] leading-4 text-amber-700">
+                              Admin note: {task.adminNote}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {actionable && (
+                            <>
+                              {running ? (
+                                <Button
+                                  icon={Square}
+                                  onClick={() => timerChange.mutate({})}
+                                  size="sm"
+                                  variant="secondary"
+                                >
+                                  Stop
+                                </Button>
+                              ) : (
+                                !task.overdue && (
+                                  <Button
+                                    disabled={!canStartTimer || timerChange.isPending}
+                                    icon={Play}
+                                    onClick={() =>
+                                      timerChange.mutate({ assignmentId: task.id })
+                                    }
+                                    size="sm"
+                                    variant="secondary"
+                                  >
+                                    Start
+                                  </Button>
+                                )
+                              )}
+                              {(task.status === 'TODO' || task.status === 'IN_PROGRESS') && (
+                                <Button
+                                  icon={CheckCircle2}
+                                  onClick={() => setDoneTarget(task)}
+                                  size="sm"
+                                  variant="ghost"
+                                >
+                                  Mark as done
+                                </Button>
+                              )}
+                              {task.overdue && (
+                                <Button
+                                  icon={AlertTriangle}
+                                  onClick={() => openExtension(task)}
+                                  size="sm"
+                                  variant="ghost"
+                                >
+                                  Request extension
+                                </Button>
+                              )}
+                            </>
+                          )}
+                          <Button
+                            icon={History}
+                            onClick={() => setDetailsTask(task)}
+                            size="sm"
+                            variant="ghost"
+                          >
+                            Details
+                          </Button>
+                          {!completed && (
+                            <Button
+                              icon={Timer}
+                              onClick={() => setTimersTask(task)}
+                              size="sm"
+                              variant="ghost"
+                            >
+                              Timers
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </TabPanel>
         </CardBody>
       </Card>
 
@@ -508,7 +514,10 @@ export default function MyTasks() {
           ) : (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
               {extensions.data?.content.map((extension) => (
-                <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" key={extension.id}>
+                <li
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  key={extension.id}
+                >
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-[13px] font-semibold text-ink">
@@ -516,8 +525,11 @@ export default function MyTasks() {
                       </p>
                       <StatusBadge status={extension.status} />
                       <span className="text-[11px] text-slate-500">
-                        {extension.requestedDays} day{extension.requestedDays === 1 ? '' : 's'} requested
-                        {extension.approvedDays != null ? ` · ${extension.approvedDays} approved` : ''}
+                        {extension.requestedDays} day
+                        {extension.requestedDays === 1 ? '' : 's'} requested
+                        {extension.approvedDays != null
+                          ? ` · ${extension.approvedDays} approved`
+                          : ''}
                       </span>
                     </div>
                     <p className="mt-1 text-[12px] text-slate-600">{extension.reason}</p>
@@ -539,14 +551,36 @@ export default function MyTasks() {
         </CardBody>
       </Card>
 
+      <ConfirmationDialog
+        confirmLabel="Mark as done"
+        description="Your running timer is stopped and the task goes to an admin for a check. You cannot start it again until it is completed or sent back."
+        isLoading={statusChange.isPending}
+        onClose={() => setDoneTarget(null)}
+        onConfirm={() => {
+          if (doneTarget) statusChange.mutate({ id: doneTarget.id, status: 'DONE' })
+        }}
+        open={doneTarget !== null}
+        title={doneTarget ? `Mark "${doneTarget.taskTitleSnapshot}" as done?` : 'Mark task as done'}
+        tone="primary"
+      />
+
       <Modal
+        description={
+          extensionTask
+            ? `${extensionTask.taskTitleSnapshot} · currently due ${
+                currentExtensionDue ? formatShortDate(currentExtensionDue) : 'not set'
+              }.`
+            : undefined
+        }
         footer={
           <>
             <Button onClick={() => setExtensionTask(null)} variant="secondary">
               Close
             </Button>
             <Button
-              disabled={!extensionReason.trim() || Number(extensionDays) < 1}
+              disabled={
+                !extensionReason.trim() || requestedDays < 1 || !extensionDueDate
+              }
               isLoading={extensionRequest.isPending}
               onClick={() => extensionRequest.mutate()}
               variant="primary"
@@ -561,18 +595,19 @@ export default function MyTasks() {
         title="Request a due-date extension"
       >
         <div className="space-y-4">
-          <p className="text-[13px] leading-5 text-slate-600">
-            {extensionTask?.taskTitleSnapshot} · currently due{' '}
-            {extensionTask?.effectiveDueOn ? formatShortDate(extensionTask.effectiveDueOn) : 'not set'}.
-          </p>
-          <TextInput
-            id="extension-days"
-            label="Extra days"
-            min={1}
-            onChange={(event) => setExtensionDays(event.target.value)}
-            type="number"
-            value={extensionDays}
+          <DateField
+            hint="The backend receives this as the number of calendar days requested."
+            id="extension-new-due"
+            label="New due date"
+            min={currentExtensionDue ? shiftIsoDate(currentExtensionDue, 1) : undefined}
+            onChange={(event) => setExtensionDueDate(event.target.value)}
+            value={extensionDueDate}
           />
+          <p className="text-[12px] text-slate-500" role="status">
+            {requestedDays >= 1
+              ? `Requests ${requestedDays} extra day${requestedDays === 1 ? '' : 's'}.`
+              : 'Choose a date after the current due date.'}
+          </p>
           <TextareaField
             id="extension-reason"
             label="Reason"
@@ -581,6 +616,124 @@ export default function MyTasks() {
             value={extensionReason}
           />
         </div>
+      </Modal>
+
+      <Modal
+        onClose={() => setDetailsTask(null)}
+        open={detailsTask !== null}
+        size="md"
+        title="Task details"
+      >
+        {detailsTask && (
+          <div className="space-y-4 text-[13px] text-slate-600">
+            <div>
+              <p className="font-semibold text-ink">{detailsTask.taskTitleSnapshot}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <StatusBadge status={detailsTask.status} />
+                {isWaitingForAdmin(detailsTask) && (
+                  <Badge tone="warning">Waiting for admin check</Badge>
+                )}
+                {isCompleted(detailsTask) && <Badge tone="success">Completed</Badge>}
+                {detailsTask.overdue && <Badge tone="danger">Overdue</Badge>}
+              </div>
+            </div>
+
+            {detailsTask.description && <p>{detailsTask.description}</p>}
+
+            <dl className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Project
+                </dt>
+                <dd>{detailsTask.projectName ?? 'No project'}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Priority
+                </dt>
+                <dd>
+                  <StatusBadge status={detailsTask.priority} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Scheduled
+                </dt>
+                <dd>{formatShortDate(detailsTask.scheduledFor)}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Due
+                </dt>
+                <dd>
+                  {detailsTask.effectiveDueOn ?? detailsTask.dueOn
+                    ? formatShortDate((detailsTask.effectiveDueOn ?? detailsTask.dueOn)!)
+                    : 'No due date'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Total time
+                </dt>
+                <dd className="font-semibold tabular">
+                  {formatDuration(detailsTask.totalWorkedSeconds)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  {isCompleted(detailsTask) ? 'Completed' : 'Last updated'}
+                </dt>
+                <dd>
+                  {isCompleted(detailsTask)
+                    ? formatDateTime(detailsTask.completedAtUtc ?? null)
+                    : formatDateTime(detailsTask.updatedAtUtc)}
+                  {isCompleted(detailsTask) &&
+                    (detailsTask.completedBy
+                      ? ` by #${detailsTask.completedBy}`
+                      : ' · no admin recorded')}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Admin note
+                </dt>
+                <dd>{detailsTask.adminNote ?? 'None'}</dd>
+              </div>
+            </dl>
+
+            <div className="border-t border-slate-100 pt-3">
+              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                <MessageSquare aria-hidden="true" className="size-3.5" />
+                Comments
+              </p>
+              {comments.isPending ? (
+                <p className="mt-1 text-[12px] text-slate-500" role="status">
+                  Loading comments…
+                </p>
+              ) : comments.isError ? (
+                <p className="mt-1 text-[12px] text-red-700" role="alert">
+                  Comments could not be loaded.
+                </p>
+              ) : (comments.data?.content.length ?? 0) === 0 ? (
+                <p className="mt-1 text-[12px] text-slate-500">No comments recorded.</p>
+              ) : (
+                <ul className="mt-1 space-y-1.5">
+                  {comments.data?.content.map((comment) => (
+                    <li key={comment.id}>
+                      <span className="font-semibold text-slate-700">
+                        {comment.employeeName}
+                      </span>{' '}
+                      <span className="text-[11px] text-slate-400">
+                        {formatDateTime(comment.createdAtUtc)}
+                      </span>
+                      <p>{comment.commentText}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
       </Modal>
 
       <Modal
@@ -606,7 +759,10 @@ export default function MyTasks() {
         ) : (
           <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
             {timers.data?.content.map((item) => (
-              <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" key={item.id}>
+              <li
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                key={item.id}
+              >
                 <div>
                   <p className="text-[13px] font-semibold text-ink tabular">
                     {formatDuration(item.durationSeconds)}
@@ -617,7 +773,10 @@ export default function MyTasks() {
                   </p>
                 </div>
                 <span className="text-[11px] font-medium text-slate-500">
-                  {item.endReasonLabel ?? (item.endReason ? item.endReason.replaceAll('_', ' ').toLowerCase() : '')}
+                  {item.endReasonLabel ??
+                    (item.endReason
+                      ? item.endReason.replaceAll('_', ' ').toLowerCase()
+                      : '')}
                 </span>
               </li>
             ))}
@@ -627,4 +786,3 @@ export default function MyTasks() {
     </div>
   )
 }
-

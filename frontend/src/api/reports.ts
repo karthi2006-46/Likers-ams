@@ -1,6 +1,6 @@
 import { apiClient } from './client'
 
-export type AttendanceReportPeriod = 'DAILY' | 'WEEKLY' | 'MONTHLY'
+export type AttendanceReportPeriod = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'
 
 export interface EmployeeAttendanceSummary {
   employeeId: number

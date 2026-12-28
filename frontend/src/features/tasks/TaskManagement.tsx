@@ -1,29 +1,39 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive,
+  ArrowRight,
   CalendarCheck2,
+  CheckCircle2,
   CheckSquare,
   ClipboardList,
+  History,
   ListChecks,
+  MessageSquare,
   Pencil,
   Plus,
+  RotateCcw,
   UserRoundPlus,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { listEmployees } from '../../api/employees'
+import type { AttendanceReportPeriod } from '../../api/reports'
 import {
-  archiveTask,
   assignTask,
+  completeTaskAssignment,
   createTask,
-  listTaskAssignments,
+  listAdminAssignmentComments,
+  listAdminExtensionRequests,
+  listAdminTabAssignments,
   listTasks,
+  sendBackTaskAssignment,
   updateTask,
-  type TaskDefinition,
+  type AdminTask,
+  type TaskAssignment,
+  type TaskAssignmentTab,
   type TaskDefinitionRequest,
   type TaskPriority,
   type TaskRecurrence,
 } from '../../api/tasks'
-import { StatusBadge } from '../../components/ui/Badge'
+import { Badge, StatusBadge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { ConfirmationDialog, Modal } from '../../components/ui/Modal'
@@ -36,9 +46,13 @@ import {
   TextInput,
   TextareaField,
 } from '../../components/ui/Form'
+import { LinkButton } from '../../components/ui/LinkButton'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { PeriodFilter } from '../../components/ui/PeriodFilter'
 import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
-import { formatShortDate } from '../../lib/format'
+import { TabPanel, Tabs, type TabDefinition } from '../../components/ui/Tabs'
+import { responseMessage } from '../../lib/errors'
+import { formatDateTime, formatDuration, formatShortDate, todayInputValue } from '../../lib/format'
 
 const priorities: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT']
 const recurrences: TaskRecurrence[] = ['NONE', 'DAILY', 'WEEKLY']
@@ -66,35 +80,66 @@ const emptyTask: TaskDefinitionRequest = {
   dueOn: null,
 }
 
+const assignmentTabs: Array<{ id: TaskAssignmentTab; label: string; empty: string }> = [
+  {
+    id: 'IN_PROGRESS',
+    label: 'In Progress',
+    empty: 'Nothing is in progress for this period.',
+  },
+  {
+    id: 'PENDING',
+    label: 'Pending',
+    empty: 'No pending assignments for this period.',
+  },
+  {
+    id: 'EXTENSION_AND_DUE',
+    label: 'Extension Requests and Due',
+    empty: 'No pending extension requests and nothing overdue.',
+  },
+]
+
 export default function TaskManagement() {
   const queryClient = useQueryClient()
-  const [archived, setArchived] = useState(false)
-  const [editingTask, setEditingTask] = useState<TaskDefinition | null>(null)
-  const [taskForm, setTaskForm] = useState<TaskDefinitionRequest>(emptyTask)
+  const [editingTask, setEditingTask] = useState<AdminTask | null>(null)
+  const [taskForm, setTaskForm] = useState(emptyTask)
   const [formOpen, setFormOpen] = useState(false)
-  const [assignmentTaskId, setAssignmentTaskId] = useState<number | null>(null)
+  const [assignmentTask, setAssignmentTask] = useState<AdminTask | null>(null)
   const [employeeId, setEmployeeId] = useState('')
   const [scheduledFor, setScheduledFor] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [archiveTarget, setArchiveTarget] = useState<TaskDefinition | null>(null)
+  const [completeTarget, setCompleteTarget] = useState<AdminTask | null>(null)
+  const [sendBackTarget, setSendBackTarget] = useState<TaskAssignment | null>(null)
+  const [sendBackNote, setSendBackNote] = useState('')
+  const [detailsId, setDetailsId] = useState<number | null>(null)
+  const [assignmentTab, setAssignmentTab] = useState<TaskAssignmentTab>('IN_PROGRESS')
+  const [period, setPeriod] = useState<AttendanceReportPeriod>('DAILY')
+  const [periodDate, setPeriodDate] = useState(todayInputValue())
 
   const tasks = useQuery({
-    queryKey: ['tasks', 'admin', archived],
-    queryFn: () => listTasks(archived),
+    queryKey: ['tasks', 'admin', period, periodDate],
+    queryFn: () => listTasks({ period, date: periodDate }),
   })
   const employees = useQuery({
     queryKey: ['employees', 'active', 'task-assignment'],
     queryFn: () => listEmployees({ active: true, size: 100 }),
   })
   const assignments = useQuery({
-    queryKey: ['tasks', assignmentTaskId, 'assignments'],
-    queryFn: () => {
-      if (assignmentTaskId === null) throw new Error('Select a task to view its assignments.')
-      return listTaskAssignments(assignmentTaskId)
-    },
-    enabled: assignmentTaskId !== null,
+    queryKey: ['tasks', 'admin-tabs', assignmentTab, period, periodDate],
+    queryFn: () =>
+      listAdminTabAssignments({ tab: assignmentTab, period, date: periodDate }),
   })
+  const pendingExtensions = useQuery({
+    queryKey: ['tasks', 'extension-requests', 'PENDING'],
+    queryFn: () => listAdminExtensionRequests(0, 100),
+    enabled: assignmentTab === 'EXTENSION_AND_DUE',
+  })
+  const assignmentComments = useQuery({
+    queryKey: ['tasks', 'assignment-comments', detailsId],
+    queryFn: () => listAdminAssignmentComments(detailsId!),
+    enabled: detailsId !== null,
+  })
+
   const saveTask = useMutation({
     mutationFn: (request: TaskDefinitionRequest) =>
       editingTask ? updateTask(editingTask.id, request) : createTask(request),
@@ -104,35 +149,51 @@ export default function TaskManagement() {
       setEditingTask(null)
       setTaskForm(emptyTask)
       setFormOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['tasks', 'admin'] })
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
-    onError: () => setError('Task could not be saved. Check the details and try again.'),
+    onError: (mutationError: unknown) =>
+      setError(responseMessage(mutationError, 'Task could not be saved.')),
   })
-  const archive = useMutation({
-    mutationFn: archiveTask,
+  const complete = useMutation({
+    mutationFn: (assignmentId: number) => completeTaskAssignment(assignmentId),
     onSuccess: async () => {
       setError(null)
-      setNotice('Task archived. Existing assignments keep their history.')
-      setArchiveTarget(null)
-      await queryClient.invalidateQueries({ queryKey: ['tasks', 'admin'] })
+      setNotice('Assignment completed.')
+      setCompleteTarget(null)
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
-    onError: () => setError('Task could not be archived. Refresh and try again.'),
+    onError: (mutationError: unknown) =>
+      setError(responseMessage(mutationError, 'The assignment could not be completed.')),
+  })
+  const sendBack = useMutation({
+    mutationFn: () => sendBackTaskAssignment(sendBackTarget!.id, sendBackNote.trim() || null),
+    onSuccess: async () => {
+      setError(null)
+      setNotice('Assignment sent back to the employee.')
+      setSendBackTarget(null)
+      setSendBackNote('')
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
+    },
+    onError: (mutationError: unknown) =>
+      setError(responseMessage(mutationError, 'The assignment could not be sent back.')),
   })
   const assign = useMutation({
     mutationFn: () => {
-      if (assignmentTaskId === null || !employeeId || !scheduledFor) {
+      if (!assignmentTask || !employeeId || !scheduledFor) {
         throw new Error('Choose an employee and scheduled date.')
       }
-      return assignTask(assignmentTaskId, { employeeId: Number(employeeId), scheduledFor })
+      return assignTask(assignmentTask.id, { employeeId: Number(employeeId), scheduledFor })
     },
     onSuccess: async () => {
       setError(null)
       setNotice('Task assignment scheduled.')
+      setAssignmentTask(null)
       setEmployeeId('')
       setScheduledFor('')
-      await queryClient.invalidateQueries({ queryKey: ['tasks', assignmentTaskId, 'assignments'] })
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
-    onError: () => setError('Assignment could not be scheduled. Refresh and try again.'),
+    onError: (mutationError: unknown) =>
+      setError(responseMessage(mutationError, 'Assignment could not be scheduled.')),
   })
 
   function startCreate() {
@@ -143,7 +204,7 @@ export default function TaskManagement() {
     setNotice(null)
   }
 
-  function startEditing(task: TaskDefinition) {
+  function startEditing(task: AdminTask) {
     setEditingTask(task)
     setTaskForm({
       title: task.title,
@@ -170,12 +231,39 @@ export default function TaskManagement() {
     })
   }
 
-  const records = tasks.data?.content ?? []
-  const assignmentTask = records.find((task) => task.id === assignmentTaskId)
-
   if (tasks.isPending || employees.isPending) {
     return <PageLoading label="Loading task management…" />
   }
+
+  const records = tasks.data?.content ?? []
+  const tabCounts = assignments.data?.tabCounts
+  const tabCount = (value: TaskAssignmentTab): number => {
+    if (!tabCounts) return 0
+    switch (value) {
+      case 'IN_PROGRESS':
+        return tabCounts.inProgress
+      case 'PENDING':
+        return tabCounts.pending
+      case 'EXTENSION_AND_DUE':
+        return tabCounts.extensionAndDue
+    }
+  }
+  const tabDefinitions: TabDefinition[] = assignmentTabs.map((tab) => ({
+    id: tab.id,
+    label: tab.label,
+    badge: (
+      <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 tabular">
+        {tabCount(tab.id)}
+      </span>
+    ),
+  }))
+  const assignmentRows = assignments.data?.content ?? []
+  const pendingExtensionAssignmentIds = new Set(
+    (pendingExtensions.data?.content ?? [])
+      .filter((request) => request.status === 'PENDING')
+      .map((request) => request.taskAssignmentId),
+  )
+  const activeTab = assignmentTabs.find((tab) => tab.id === assignmentTab) ?? assignmentTabs[0]
 
   return (
     <div>
@@ -185,15 +273,15 @@ export default function TaskManagement() {
             Create task
           </Button>
         }
-        description="Create reusable task definitions and schedule explicit employee assignments."
+        description="Create task definitions, schedule one employee per task and review assignments by period."
         eyebrow="Work planning"
         meta={
           <>
+            <StatusBadge status="ACTIVE" label={`${records.length} tasks`} />
             <StatusBadge
-              status="ACTIVE"
-              label={`${records.filter((task) => !task.archived).length} active ${records.filter((task) => !task.archived).length === 1 ? 'definition' : 'definitions'}`}
+              status="PENDING"
+              label={`${records.filter((task) => task.awaitingAdminCheck).length} waiting for your check`}
             />
-            <StatusBadge status="PENDING" label={`${records.filter((task) => task.priority === 'URGENT').length} urgent`} />
           </>
         }
         title="Task management"
@@ -219,62 +307,57 @@ export default function TaskManagement() {
 
       <section aria-label="Task summary" className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardStatCard
-          detail="Available to assign"
+          detail="In the selected period"
           icon={ListChecks}
-          label="Task definitions"
+          label="Tasks"
           tone="brand"
-          value={String(records.filter((task) => !task.archived).length)}
+          value={String(records.length)}
+        />
+        <DashboardStatCard
+          detail="Assigned to an employee"
+          icon={ClipboardList}
+          label="Assigned"
+          tone="info"
+          value={String(records.filter((task) => task.assignmentId != null).length)}
+        />
+        <DashboardStatCard
+          detail="Submitted for admin check"
+          icon={CheckCircle2}
+          label="Waiting for check"
+          tone="warning"
+          value={String(records.filter((task) => task.awaitingAdminCheck).length)}
         />
         <DashboardStatCard
           detail="High and urgent priority"
-          icon={ClipboardList}
+          icon={CalendarCheck2}
           label="Needs attention"
           tone="warning"
           value={String(
-            records.filter(
-              (task) => !task.archived && (task.priority === 'HIGH' || task.priority === 'URGENT'),
-            ).length,
+            records.filter((task) => task.priority === 'HIGH' || task.priority === 'URGENT').length,
           )}
-        />
-        <DashboardStatCard
-          detail="Recurring definitions"
-          icon={CalendarCheck2}
-          label="Recurring"
-          tone="info"
-          value={String(records.filter((task) => task.recurrence !== 'NONE').length)}
-        />
-        <DashboardStatCard
-          detail="Preserved for history"
-          icon={Archive}
-          label="Archived"
-          tone="neutral"
-          value={String(records.filter((task) => task.archived).length)}
         />
       </section>
 
       <Card>
         <CardHeader
-          action={
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-slate-600">
-              <input
-                checked={archived}
-                className="size-4 rounded border-slate-300 text-primary accent-primary focus:ring-2 focus:ring-primary focus:ring-offset-1"
-                onChange={(event) => setArchived(event.target.checked)}
-                type="checkbox"
-              />
-              Show archived
-            </label>
-          }
-          description="Reusable definitions. Assignments are always created explicitly with a scheduled date."
+          description="Every task can be assigned once. Tables are filtered by the selected period."
           icon={ClipboardList}
-          title="Task definitions"
+          title="Tasks"
         />
-        <CardBody>
+        <CardBody className="space-y-4">
+          <PeriodFilter
+            date={periodDate}
+            idPrefix="admin-task-period"
+            onDateChange={setPeriodDate}
+            onPeriodChange={setPeriod}
+            period={period}
+          />
+
           {tasks.isPending ? (
             <PageLoading label="Loading tasks…" />
           ) : tasks.isError ? (
             <ErrorState
-              description="Task definitions could not be loaded. Check your connection and try again."
+              description="Tasks could not be loaded. Check your connection and try again."
               onRetry={() => void tasks.refetch()}
               retryLabel="Retry"
               title="Tasks unavailable"
@@ -286,22 +369,18 @@ export default function TaskManagement() {
                   Create task
                 </Button>
               }
-              description={
-                archived
-                  ? 'Archived tasks will appear here once definitions are archived.'
-                  : 'Create the first reusable task definition to begin assigning work.'
-              }
+              description="Create a task definition to begin scheduling work."
               icon={CheckSquare}
-              title={archived ? 'No archived tasks' : 'No task definitions yet'}
+              title="No tasks yet"
             />
           ) : (
             <DataTable
-              caption="Task definitions"
+              caption="Tasks"
               columns={[
                 {
                   id: 'task',
                   header: 'Task',
-                  cell: (task: TaskDefinition) => (
+                  cell: (task: AdminTask) => (
                     <div className="min-w-0">
                       <p className="text-[13px] font-semibold text-ink">{task.title}</p>
                       <p className="mt-0.5 text-[11px] text-slate-500">
@@ -316,23 +395,44 @@ export default function TaskManagement() {
                   ),
                 },
                 {
-                  id: 'priority',
-                  header: 'Priority',
-                  cell: (task: TaskDefinition) => <StatusBadge status={task.priority} />,
+                  id: 'employee',
+                  header: 'Assigned employee',
+                  cell: (task: AdminTask) =>
+                    task.assignedEmployeeName ? (
+                      <div className="whitespace-nowrap text-[12px]">
+                        <p className="font-semibold text-ink">{task.assignedEmployeeName}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {task.assignedEmployeeCode ?? '—'}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="text-[12px] text-slate-400">Unassigned</span>
+                    ),
                 },
                 {
-                  id: 'recurrence',
-                  header: 'Recurrence',
-                  cell: (task: TaskDefinition) => (
-                    <span className="text-[13px] text-slate-600">
-                      {recurrenceLabels[task.recurrence]}
-                    </span>
+                  id: 'status',
+                  header: 'Status',
+                  cell: (task: AdminTask) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {task.assignmentStatus && (
+                        <StatusBadge status={task.assignmentStatus} />
+                      )}
+                      {task.awaitingAdminCheck && (
+                        <Badge tone="warning">Waiting for your check</Badge>
+                      )}
+                      {task.completed && <Badge tone="success">Completed</Badge>}
+                    </div>
                   ),
+                },
+                {
+                  id: 'priority',
+                  header: 'Priority',
+                  cell: (task: AdminTask) => <StatusBadge status={task.priority} />,
                 },
                 {
                   id: 'window',
                   header: 'Schedule window',
-                  cell: (task: TaskDefinition) => (
+                  cell: (task: AdminTask) => (
                     <div className="whitespace-nowrap text-[12px] leading-5 text-slate-600">
                       <p>{task.startsOn ? formatShortDate(task.startsOn) : 'No start date'}</p>
                       <p className="text-[11px] text-slate-400">
@@ -342,58 +442,274 @@ export default function TaskManagement() {
                   ),
                 },
                 {
-                  id: 'status',
-                  header: 'Status',
-                  cell: (task: TaskDefinition) => (
-                    <StatusBadge status={task.archived ? 'CANCELLED' : 'ACTIVE'} label={task.archived ? 'Archived' : 'Active'} />
-                  ),
-                },
-                {
                   id: 'actions',
                   header: <span className="sr-only">Actions</span>,
                   className: 'text-right',
                   headerClassName: 'text-right',
-                  cell: (task: TaskDefinition) =>
-                    task.archived ? (
-                      <div className="flex justify-end">
-                        <span className="px-2 text-xs text-slate-300">—</span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap justify-end gap-1">
-                        <Button icon={Pencil} onClick={() => startEditing(task)} size="sm" variant="ghost">
-                          Edit
-                        </Button>
+                  cell: (task: AdminTask) => (
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <Button icon={Pencil} onClick={() => startEditing(task)} size="sm" variant="ghost">
+                        Edit
+                      </Button>
+                      {task.assignmentId === null && (
                         <Button
                           icon={UserRoundPlus}
                           onClick={() => {
-                            setAssignmentTaskId(task.id)
+                            setAssignmentTask(task)
                             setError(null)
                             setNotice(null)
                           }}
                           size="sm"
                           variant="secondary"
                         >
-                          Assign to employee
+                          Assign
                         </Button>
-                        <Button
-                          icon={Archive}
-                          onClick={() => setArchiveTarget(task)}
-                          size="sm"
-                          variant="ghost"
-                        >
-                          Archive
-                        </Button>
-                      </div>
-                    ),
+                      )}
+                      {task.assignmentId !== null &&
+                        !task.completed &&
+                        (task.awaitingAdminCheck ||
+                          task.assignmentStatus === 'TODO' ||
+                          task.assignmentStatus === 'IN_PROGRESS') && (
+                          <Button
+                            icon={CheckCircle2}
+                            onClick={() => setCompleteTarget(task)}
+                            size="sm"
+                            variant="success"
+                          >
+                            Complete
+                          </Button>
+                        )}
+                    </div>
+                  ),
                 },
               ]}
               data={records}
-              emptyDescription="Archived tasks will appear here once definitions are archived."
-              emptyTitle={archived ? 'No archived tasks' : 'No task definitions'}
+              emptyDescription="No tasks for the selected period."
+              emptyTitle="No tasks"
               getRowKey={(task) => task.id}
               minWidthClassName="min-w-[980px]"
             />
           )}
+        </CardBody>
+      </Card>
+
+      <Card className="mt-5">
+        <CardHeader
+          description="Server-filtered assignment tabs for the selected period."
+          icon={ListChecks}
+          title="Assignment review"
+        />
+        <CardBody className="space-y-4">
+          <Tabs
+            ariaLabel="Assignment tabs"
+            onChange={(id) => {
+              setAssignmentTab(id as TaskAssignmentTab)
+              setDetailsId(null)
+            }}
+            tabs={tabDefinitions}
+            value={assignmentTab}
+          />
+
+          <TabPanel id={assignmentTab}>
+            {assignments.isPending ? (
+              <PageLoading label="Loading assignments…" />
+            ) : assignments.isError ? (
+              <ErrorState
+                description="Task assignments could not be loaded. Check your connection and try again."
+                onRetry={() => void assignments.refetch()}
+                retryLabel="Retry"
+                title="Assignments unavailable"
+              />
+            ) : assignmentRows.length === 0 ? (
+              <EmptyState
+                description={activeTab.empty}
+                icon={CheckSquare}
+                title={`No ${activeTab.label} assignments`}
+              />
+            ) : (
+              <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {assignmentRows.map((assignment) => {
+                  const waiting = assignment.waitingForAdmin === true
+                  const detailsOpen = detailsId === assignment.id
+                  const hasPendingExtension = pendingExtensionAssignmentIds.has(assignment.id)
+                  return (
+                    <li className="px-4 py-3" key={assignment.id}>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-[13px] font-semibold text-ink">
+                              {assignment.taskTitleSnapshot}
+                            </p>
+                            <StatusBadge status={assignment.status} />
+                            {waiting && <Badge tone="warning">Waiting for your check</Badge>}
+                            {assignmentTab === 'EXTENSION_AND_DUE' && hasPendingExtension && (
+                              <Badge tone="warning">Pending extension</Badge>
+                            )}
+                            {assignment.overdue && <Badge tone="danger">Overdue</Badge>}
+                          </div>
+                          <p className="mt-1 text-[12px] text-slate-600">
+                            {assignment.employeeName} · scheduled{' '}
+                            {formatShortDate(assignment.scheduledFor)}
+                            {assignment.effectiveDueOn
+                              ? ` · due ${formatShortDate(assignment.effectiveDueOn)}`
+                              : assignment.dueOn
+                                ? ` · due ${formatShortDate(assignment.dueOn)}`
+                                : ''}
+                            {' · '}
+                            <span className="font-semibold tabular">
+                              {formatDuration(assignment.totalWorkedSeconds)}
+                            </span>{' '}
+                            tracked
+                          </p>
+                          {assignment.description && (
+                            <p className="mt-1 line-clamp-2 max-w-xl text-[11px] leading-4 text-slate-500">
+                              {assignment.description}
+                            </p>
+                          )}
+                          {assignment.adminNote && (
+                            <p className="mt-1 text-[11px] leading-4 text-amber-700">
+                              Admin note: {assignment.adminNote}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {waiting && (
+                            <>
+                              <Button
+                                icon={CheckCircle2}
+                                isLoading={
+                                  complete.isPending && complete.variables === assignment.id
+                                }
+                                onClick={() => complete.mutate(assignment.id)}
+                                size="sm"
+                                variant="success"
+                              >
+                                Complete
+                              </Button>
+                              <Button
+                                icon={RotateCcw}
+                                onClick={() => {
+                                  setSendBackTarget(assignment)
+                                  setSendBackNote('')
+                                }}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Send back
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            icon={History}
+                            onClick={() => setDetailsId(detailsOpen ? null : assignment.id)}
+                            size="sm"
+                            variant="ghost"
+                          >
+                            {detailsOpen ? 'Hide details' : 'Details'}
+                          </Button>
+                          {assignmentTab === 'EXTENSION_AND_DUE' && hasPendingExtension && (
+                            <LinkButton
+                              icon={ArrowRight}
+                              size="sm"
+                              to="/approvals"
+                              variant="secondary"
+                            >
+                              Approvals
+                            </LinkButton>
+                          )}
+                        </div>
+                      </div>
+
+                      {detailsOpen && (
+                        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-[12px] leading-5 text-slate-600">
+                          <dl className="grid gap-2 sm:grid-cols-2">
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Project
+                              </dt>
+                              <dd>{assignment.projectName ?? 'No project'}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Priority
+                              </dt>
+                              <dd>
+                                <StatusBadge status={assignment.priority} />
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Scheduled
+                              </dt>
+                              <dd>{formatShortDate(assignment.scheduledFor)}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Due
+                              </dt>
+                              <dd>
+                                {assignment.effectiveDueOn
+                                  ? formatShortDate(assignment.effectiveDueOn)
+                                  : assignment.dueOn
+                                    ? formatShortDate(assignment.dueOn)
+                                    : 'No due date'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Total time
+                              </dt>
+                              <dd className="font-semibold tabular">
+                                {formatDuration(assignment.totalWorkedSeconds)}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Admin note
+                              </dt>
+                              <dd>{assignment.adminNote ?? 'None'}</dd>
+                            </div>
+                          </dl>
+
+                          <div className="mt-3 border-t border-slate-200 pt-3">
+                            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                              <MessageSquare aria-hidden="true" className="size-3.5" />
+                              Comments
+                            </p>
+                            {assignmentComments.isPending ? (
+                              <p className="mt-1 text-[12px] text-slate-500" role="status">
+                                Loading comments…
+                              </p>
+                            ) : assignmentComments.isError ? (
+                              <p className="mt-1 text-[12px] text-red-700" role="alert">
+                                Comments could not be loaded.
+                              </p>
+                            ) : (assignmentComments.data?.content.length ?? 0) === 0 ? (
+                              <p className="mt-1 text-[12px] text-slate-500">No comments recorded.</p>
+                            ) : (
+                              <ul className="mt-1 space-y-1.5">
+                                {assignmentComments.data?.content.map((comment) => (
+                                  <li key={comment.id}>
+                                    <span className="font-semibold text-slate-700">
+                                      {comment.employeeName}
+                                    </span>{' '}
+                                    <span className="text-[11px] text-slate-400">
+                                      {formatDateTime(comment.createdAtUtc)}
+                                    </span>
+                                    <p>{comment.commentText}</p>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </TabPanel>
         </CardBody>
       </Card>
 
@@ -452,7 +768,7 @@ export default function TaskManagement() {
               ))}
             </SelectField>
             <SelectField
-              hint="Recurrence is descriptive metadata. Assignments are created explicitly."
+              hint="Recurrence is descriptive metadata."
               id="task-recurrence"
               label="Recurrence metadata"
               onChange={(event) =>
@@ -514,124 +830,134 @@ export default function TaskManagement() {
             : 'Schedule an assignment.'
         }
         onClose={() => {
-          setAssignmentTaskId(null)
+          setAssignmentTask(null)
           setEmployeeId('')
           setScheduledFor('')
         }}
-        open={assignmentTaskId !== null}
+        open={assignmentTask !== null}
         size="lg"
         title="Schedule assignment"
       >
-        <div className="space-y-5">
-          <form
-            className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-end"
-            onSubmit={(event) => {
-              event.preventDefault()
-              assign.mutate()
-            }}
-          >
-            {employees.isPending ? (
-              <p className="text-[13px] text-slate-500 sm:col-span-3" role="status">
-                Loading active employees…
-              </p>
-            ) : employees.isError ? (
-              <p className="text-[13px] text-red-700 sm:col-span-3" role="alert">
-                Active employees could not be loaded. Refresh and try again.
-              </p>
-            ) : (
-              <>
-                <SelectField
-                  id="assignment-employee"
-                  label="Employee"
-                  onChange={(event) => setEmployeeId(event.target.value)}
-                  required
-                  value={employeeId}
-                >
-                  <option value="">Select an employee</option>
-                  {employees.data?.content.map((employee) => (
-                    <option key={employee.id} value={employee.id}>
-                      {employee.firstName} {employee.lastName} ({employee.employeeCode})
-                    </option>
-                  ))}
-                </SelectField>
-                <DateField
-                  id="assignment-scheduled-for"
-                  label="Scheduled for"
-                  onChange={(event) => setScheduledFor(event.target.value)}
-                  required
-                  value={scheduledFor}
-                />
-                <Button
-                  disabled={
-                    assign.isPending ||
-                    !employeeId ||
-                    !scheduledFor ||
-                    (employees.data?.content.length ?? 0) === 0
-                  }
-                  icon={CalendarCheck2}
-                  isLoading={assign.isPending}
-                  type="submit"
-                  variant="primary"
-                >
-                  Schedule assignment
-                </Button>
-              </>
-            )}
-          </form>
-
-          {assignments.data && (
-            <section aria-label="Existing assignments" className="border-t border-slate-100 pt-4">
-              <h3 className="text-[13px] font-semibold text-ink">Existing assignments</h3>
-              {assignments.data.content.length === 0 ? (
-                <p className="mt-2 rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-[13px] text-muted">
-                  No assignments have been scheduled for this task.
-                </p>
-              ) : (
-                <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                  {assignments.data.content.map((assignment) => (
-                    <li
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                      key={assignment.id}
-                    >
-                      <span className="text-[13px] font-medium text-slate-700">
-                        {assignment.employeeName}
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs text-slate-500 tabular">
-                          {formatShortDate(assignment.scheduledFor)}
-                        </span>
-                        <StatusBadge status={assignment.status} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+        <form
+          className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-end"
+          onSubmit={(event) => {
+            event.preventDefault()
+            assign.mutate()
+          }}
+        >
+          {employees.isPending ? (
+            <p className="text-[13px] text-slate-500 sm:col-span-3" role="status">
+              Loading active employees…
+            </p>
+          ) : employees.isError ? (
+            <p className="text-[13px] text-red-700 sm:col-span-3" role="alert">
+              Active employees could not be loaded. Refresh and try again.
+            </p>
+          ) : (
+            <>
+              <SelectField
+                id="assignment-employee"
+                label="Employee"
+                onChange={(event) => setEmployeeId(event.target.value)}
+                required
+                value={employeeId}
+              >
+                <option value="">Select an employee</option>
+                {employees.data?.content.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.firstName} {employee.lastName} ({employee.employeeCode})
+                  </option>
+                ))}
+              </SelectField>
+              <DateField
+                id="assignment-scheduled-for"
+                label="Scheduled for"
+                onChange={(event) => setScheduledFor(event.target.value)}
+                required
+                value={scheduledFor}
+              />
+              <Button
+                disabled={
+                  assign.isPending ||
+                  !employeeId ||
+                  !scheduledFor ||
+                  (employees.data?.content.length ?? 0) === 0
+                }
+                icon={CalendarCheck2}
+                isLoading={assign.isPending}
+                type="submit"
+                variant="primary"
+              >
+                Schedule assignment
+              </Button>
+            </>
           )}
-        </div>
+        </form>
       </Modal>
 
       <ConfirmationDialog
-        confirmLabel="Archive task"
-        description="Archived tasks keep their assignment history and stop appearing in active lists."
-        isLoading={archive.isPending}
-        onClose={() => setArchiveTarget(null)}
+        confirmLabel="Complete task"
+        description="Completing a task finalizes it. It will appear in the read-only Completed list."
+        isLoading={complete.isPending}
+        onClose={() => setCompleteTarget(null)}
         onConfirm={() => {
-          if (archiveTarget) archive.mutate(archiveTarget.id)
+          if (completeTarget?.assignmentId) complete.mutate(completeTarget.assignmentId)
         }}
-        open={archiveTarget !== null}
-        title={archiveTarget ? `Archive "${archiveTarget.title}"?` : 'Archive task'}
+        open={completeTarget !== null}
+        title={
+          completeTarget
+            ? `Complete "${completeTarget.title}"?`
+            : 'Complete task'
+        }
+        tone="primary"
       >
         <CheckboxField
           checked
           disabled
-          id="archive-hint"
-          label="Assignments are preserved"
-          description="Employee assignments and recorded time remain available for reporting."
+          id="complete-hint"
+          label="Final action"
+          description="The completed task can no longer be edited or reassigned."
           onChange={() => undefined}
           readOnly
         />
       </ConfirmationDialog>
+
+      <Modal
+        description={
+          sendBackTarget
+            ? `Return "${sendBackTarget.taskTitleSnapshot}" to the employee's pending work.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button onClick={() => setSendBackTarget(null)} variant="secondary">
+              Cancel
+            </Button>
+            <Button
+              icon={RotateCcw}
+              isLoading={sendBack.isPending}
+              onClick={() => sendBack.mutate()}
+              variant="primary"
+            >
+              Send back
+            </Button>
+          </>
+        }
+        onClose={() => setSendBackTarget(null)}
+        open={sendBackTarget !== null}
+        size="sm"
+        title="Send task back"
+      >
+        <TextareaField
+          data-autofocus
+          hint="The employee sees this note with the returned task."
+          id="send-back-note"
+          label="Note (optional)"
+          maxLength={1000}
+          onChange={(event) => setSendBackNote(event.target.value)}
+          value={sendBackNote}
+        />
+      </Modal>
     </div>
   )
 }

@@ -41,8 +41,8 @@ public class ScheduleController {
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public SchedulePageResponse list(
-            @RequestParam(required = false) Boolean active,
             @PageableDefault(size = 20, sort = "name") Pageable pageable
     ) {
         validateSort(pageable.getSort());
@@ -51,7 +51,7 @@ public class ScheduleController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 pageable.getSort()
         );
-        return scheduleManagementService.list(active, boundedPage);
+        return scheduleManagementService.list(boundedPage);
     }
 
     @PostMapping

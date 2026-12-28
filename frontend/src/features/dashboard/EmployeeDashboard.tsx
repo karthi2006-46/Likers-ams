@@ -17,7 +17,6 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   clockIn,
-  clockOut,
   endBreak,
   getAttendanceHistory,
   getTodayAttendance,
@@ -40,6 +39,7 @@ import { useToast } from '../../components/ui/Toast'
 import {
   formatDuration,
   formatDurationPrecise,
+  formatLateMinutes,
   formatScheduleTime,
   formatShortDate,
   formatTimestamp,
@@ -140,9 +140,8 @@ export function EmployeeDashboard() {
   })
 
   const action = useMutation({
-    mutationFn: async (name: 'clock-in' | 'clock-out' | 'start-break' | 'end-break') => {
+    mutationFn: async (name: 'clock-in' | 'start-break' | 'end-break') => {
       if (name === 'clock-in') return clockIn()
-      if (name === 'clock-out') return clockOut()
       if (name === 'start-break') return startBreak()
       const activeBreak = attendance.data?.breaks.find((item) => item.endedAtUtc === null)
       if (!activeBreak) throw new Error('No active break is available to end.')
@@ -156,19 +155,15 @@ export function EmployeeDashboard() {
         title:
           name === 'clock-in'
             ? 'Clocked in'
-            : name === 'clock-out'
-              ? 'Clocked out'
-              : name === 'start-break'
-                ? 'Break started'
-                : 'Break ended',
+            : name === 'start-break'
+              ? 'Break started'
+              : 'Break ended',
         description:
           name === 'clock-in'
             ? 'Your workday has started. Have a focused day.'
-            : name === 'clock-out'
-              ? 'Your attendance session is now complete.'
-              : name === 'start-break'
-                ? 'Break time is excluded from net work time.'
-                : 'Welcome back. Your timer is running again.',
+            : name === 'start-break'
+              ? 'Break time is excluded from net work time.'
+              : 'Welcome back. Your timer is running again.',
         tone: 'success',
       })
     },
@@ -274,7 +269,7 @@ export function EmployeeDashboard() {
         {metrics?.late && (
           <Badge className="ml-auto" tone="danger">
             <AlertTriangle aria-hidden="true" className="size-3.5" />
-            {metrics.lateLabel}
+            {`Late by ${formatLateMinutes(metrics.lateMinutes)}`}
           </Badge>
         )}
       </div>
@@ -400,7 +395,7 @@ export function EmployeeDashboard() {
                   <Metric
                     label="Late"
                     tone={metrics.lateTone}
-                    value={metrics.late ? `${metrics.lateMinutes}m` : 'On time'}
+                    value={metrics.late ? formatLateMinutes(metrics.lateMinutes) : 'On time'}
                   />
                   <div className="rounded-xl border border-dashed border-slate-200 p-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
@@ -480,13 +475,6 @@ export function EmployeeDashboard() {
                   >
                     <Pause aria-hidden="true" className="size-4" />
                     Start break
-                  </Button>
-                  <Button
-                    disabled={action.isPending}
-                    onClick={() => action.mutate('clock-out')}
-                    variant="secondary"
-                  >
-                    Sign out
                   </Button>
                 </>
               )}

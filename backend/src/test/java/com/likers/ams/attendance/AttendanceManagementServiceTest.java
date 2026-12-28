@@ -44,6 +44,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -246,6 +247,38 @@ class AttendanceManagementServiceTest {
             assertThat(item.employeeName()).isEqualTo("Test Employee");
             assertThat(item.attendance().id()).isEqualTo(SESSION_ID);
             assertThat(item.attendance().state()).isEqualTo(AttendanceState.WORKING);
+        });
+    }
+
+    @Test
+    void teamStateAggregatesSeveralSessionsForOneEmployeeOnTheSameWorkday() {
+        service = serviceWithClock(Clock.fixed(Instant.parse("2026-12-05T17:30:00Z"), ZoneOffset.UTC));
+        employee.setEmployeeCode("EMP-42");
+        employee.setFirstName("Test");
+        employee.setLastName("Employee");
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        AttendanceSession first = sessionAt(701L, workday, "03:30", "07:30");
+        AttendanceSession second = sessionAt(702L, workday, "08:30", "12:30");
+        AttendanceSession third = sessionAt(703L, workday, "13:30", "17:30");
+        when(employeeAccountRepository.findByRoleAndActiveTrue(eq(EmployeeRole.EMPLOYEE), any()))
+                .thenReturn(new PageImpl<>(
+                        List.of(employee), PageRequest.of(0, 20, Sort.by("employeeCode")), 1));
+        when(attendanceSessionRepository.findByWorkdayAndEmployee_IdIn(workday, List.of(EMPLOYEE_ID)))
+                .thenReturn(List.of(first, second, third));
+        when(attendanceSessionRepository.findByEmployee_IdInAndClockOutAtUtcIsNull(List.of(EMPLOYEE_ID)))
+                .thenReturn(List.of());
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        when(attendanceBreakRepository.findByAttendanceSession_IdInOrderByStartedAtUtcAsc(any()))
+                .thenReturn(List.of());
+
+        var result = service.teamState(PageRequest.of(0, 20, Sort.by("employeeCode")));
+
+        assertThat(result.totalElements()).isEqualTo(1);
+        assertThat(result.content()).singleElement().satisfies(item -> {
+            assertThat(item.attendance().state()).isEqualTo(AttendanceState.COMPLETED);
+            assertThat(item.attendance().workedSeconds()).isEqualTo(12 * 3600L);
+            assertThat(item.attendance().metrics().late()).isFalse();
         });
     }
 
@@ -561,14 +594,17 @@ class AttendanceManagementServiceTest {
     }
 
     @Test
-    void clockInRejectsACompletedSessionForTheSameWorkday() {
+    void fixedSecondClockInOnSameWorkdayDoesNothing() {
         AttendanceSession existing = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
         existing.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 6, 0));
         when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
                 .thenReturn(List.of(existing));
 
-        assertThatThrownBy(() -> service.clockIn(EMPLOYEE_ID))
-                .isInstanceOf(AttendanceConflictException.class);
+        // FIXED: a later sign-in the same day never clocks in again (no-op).
+        AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+        assertThat(response.id()).isEqualTo(SESSION_ID);
+        assertThat(response.clockOutAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 5, 6, 0));
 
         verify(attendanceSessionRepository, never()).saveAndFlush(any());
         verify(auditLogService, never()).record(anyLong(), anyString(), anyString(), anyString(), anyMap(), anyMap());
@@ -588,15 +624,159 @@ class AttendanceManagementServiceTest {
     }
 
     @Test
-    void clockInRejectsASecondActiveSessionOnTheSameWorkday() {
+    void fixedClockInWithOpenSessionOnSameWorkdayDoesNothing() {
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5))));
+
+        // FIXED: an open session for today means no-op (one session per workday).
+        AttendanceResponse response = service.clockIn(EMPLOYEE_ID);
+
+        assertThat(response.id()).isEqualTo(SESSION_ID);
+        assertThat(response.clockOutAtUtc()).isNull();
+
+        verify(attendanceSessionRepository, never()).saveAndFlush(any());
+        verify(auditLogService, never()).record(anyLong(), anyString(), anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void signInAt0005AfterAutoClosedPreviousDayOpensFreshDayWithoutLate() {
+        // 00:05 IST on 2026-12-06 = 18:35 UTC on 2026-12-05; FIXED shift starts 09:00.
+        service = serviceWithClock(Clock.fixed(Instant.parse("2026-12-05T18:35:00Z"), ZoneOffset.UTC));
+        LocalDate newWorkday = LocalDate.of(2026, 12, 6);
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, newWorkday))
+                .thenReturn(Optional.of(schedule(true, List.of(1, 2, 3, 4, 5, 6, 7))));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+            AttendanceSession created = invocation.getArgument(0);
+            created.setId(704L);
+            return created;
+        });
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        ArgumentCaptor<AttendanceSession> captor = ArgumentCaptor.forClass(AttendanceSession.class);
+        verify(attendanceSessionRepository).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getWorkday()).isEqualTo(newWorkday);
+        assertThat(captor.getValue().getClockInAtUtc()).isEqualTo(LocalDateTime.of(2026, 12, 5, 18, 35));
+        assertThat(captor.getValue().isWasLate()).isFalse();
+    }
+
+    @Test
+    void flexibleClockInIsRejectedWhenAnotherSessionIsOpen() {
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(Optional.of(flexibleSchedule()));
         when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
                 .thenReturn(Optional.of(activeSession(SESSION_ID, LocalDate.of(2026, 12, 5))));
 
         assertThatThrownBy(() -> service.clockIn(EMPLOYEE_ID))
-                .isInstanceOf(AttendanceConflictException.class);
+                .isInstanceOf(AttendanceConflictException.class)
+                .hasMessageContaining("already active");
 
         verify(attendanceSessionRepository, never()).saveAndFlush(any());
-        verify(auditLogService, never()).record(anyLong(), anyString(), anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void flexibleSignInOpensNewSessionAfterEarlierOneWasClosedTheSameDay() {
+        AttendanceSession earlier = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
+        earlier.setClockOutAtUtc(LocalDateTime.of(2026, 12, 5, 6, 0));
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, LocalDate.of(2026, 12, 5)))
+                .thenReturn(List.of(earlier));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(invocation -> {
+            AttendanceSession created = invocation.getArgument(0);
+            created.setId(702L);
+            return created;
+        });
+
+        service.signIn(EMPLOYEE_ID, false);
+
+        ArgumentCaptor<AttendanceSession> captor = ArgumentCaptor.forClass(AttendanceSession.class);
+        verify(attendanceSessionRepository).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getWorkday()).isEqualTo(LocalDate.of(2026, 12, 5));
+        assertThat(captor.getValue().getClockInSource()).isEqualTo("SIGN_IN");
+
+        // Dashboard retry never starts a second session after an earlier one closed the same day.
+        service.signIn(EMPLOYEE_ID, true);
+        verify(attendanceSessionRepository, times(1)).saveAndFlush(any());
+    }
+
+    @Test
+    void flexibleThreeSessionsInOneDayProduceDayTotalsWithoutLate() {
+        service = serviceWithClock(Clock.fixed(Instant.parse("2026-12-05T17:30:00Z"), ZoneOffset.UTC));
+        LocalDate workday = LocalDate.of(2026, 12, 5); // Saturday local IST
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(flexibleSchedule()));
+
+        AttendanceSession morning = sessionAt(701L, workday, "03:30", "07:30"); // 09:00-13:00 IST = 4h
+        AttendanceSession afternoon = sessionAt(702L, workday, "08:30", "12:30"); // 14:00-18:00 IST = 4h
+        AttendanceSession evening = sessionAt(703L, workday, "13:30", "17:30"); // 19:00-23:00 IST = 4h
+        List<AttendanceSession> daySessions = List.of(morning, afternoon, evening);
+        List<AttendanceBreak> dayBreaks = List.of(
+                breakRecord(1L, morning, LocalDateTime.of(2026, 12, 5, 4, 30), LocalDateTime.of(2026, 12, 5, 5, 0)),
+                breakRecord(2L, afternoon, LocalDateTime.of(2026, 12, 5, 9, 0), LocalDateTime.of(2026, 12, 5, 9, 30)),
+                breakRecord(3L, evening, LocalDateTime.of(2026, 12, 5, 14, 30), LocalDateTime.of(2026, 12, 5, 15, 15))
+        ); // 30 + 30 + 45 = 105 minutes of breaks, over the 60-minute allowance
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(evening));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, workday))
+                .thenReturn(daySessions);
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(703L))
+                .thenReturn(List.of(dayBreaks.get(2)));
+        when(attendanceBreakRepository.findByAttendanceSession_IdInOrderByStartedAtUtcAsc(any()))
+                .thenReturn(dayBreaks);
+        when(attendanceSessionRepository.saveAndFlush(evening)).thenReturn(evening);
+
+        AttendanceResponse response = service.clockOut(EMPLOYEE_ID);
+
+        assertThat(response.state()).isEqualTo(AttendanceState.COMPLETED);
+        assertThat(response.metrics().loginSeconds()).isEqualTo(12 * 3600L);
+        assertThat(response.metrics().breakSeconds()).isEqualTo(105 * 60L);
+        assertThat(response.metrics().netWorkSeconds()).isEqualTo((12 * 60L - 105) * 60L);
+        assertThat(response.metrics().overtimeSeconds()).isEqualTo((12 * 60L - 105 - 480) * 60L);
+        assertThat(response.metrics().late()).isFalse();
+        assertThat(response.metrics().lateMinutes()).isZero();
+        assertThat(response.metrics().breakTone()).isEqualTo(AttendanceTone.RED);
+        assertThat(response.metrics().netWorkTone()).isEqualTo(AttendanceTone.GREEN);
+    }
+
+    @Test
+    void flexibleBreakRulesApplyPerSession() {
+        service = serviceWithClock(Clock.fixed(Instant.parse("2026-12-06T00:00:00Z"), ZoneOffset.UTC));
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(flexibleSchedule()));
+        AttendanceSession earlier = sessionAt(701L, workday, "03:30", "07:30");
+        AttendanceSession active = sessionAt(703L, workday, "13:30", null);
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(active));
+
+        // A break belonging to an earlier closed session cannot be ended in the current session.
+        AttendanceBreak foreignBreak = breakRecord(
+                9L, earlier, LocalDateTime.of(2026, 12, 5, 4, 30), null);
+        when(attendanceBreakRepository.findByIdAndAttendanceSession_IdAndEmployee_Id(9L, 703L, EMPLOYEE_ID))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.endBreak(EMPLOYEE_ID, 9L))
+                .isInstanceOf(AttendanceConflictException.class);
+
+        // Starting a break in the active session succeeds and blocks clock-out until ended.
+        when(attendanceBreakRepository.findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.empty(), Optional.of(foreignBreak));
+        when(attendanceBreakRepository.findByAttendanceSession_IdOrderByStartedAtUtcAsc(703L))
+                .thenReturn(List.of());
+        when(attendanceBreakRepository.saveAndFlush(any(AttendanceBreak.class)))
+                .thenAnswer(invocation -> {
+                    AttendanceBreak created = invocation.getArgument(0);
+                    created.setId(10L);
+                    return created;
+                });
+
+        service.startBreak(EMPLOYEE_ID);
+        ArgumentCaptor<AttendanceBreak> breakCaptor = ArgumentCaptor.forClass(AttendanceBreak.class);
+        verify(attendanceBreakRepository).saveAndFlush(breakCaptor.capture());
+        assertThat(breakCaptor.getValue().getAttendanceSession().getId()).isEqualTo(703L);
+        assertThatThrownBy(() -> service.clockOut(EMPLOYEE_ID))
+                .isInstanceOf(AttendanceConflictException.class)
+                .hasMessageContaining("End the active break");
     }
 
     @Test
@@ -1031,6 +1211,25 @@ class AttendanceManagementServiceTest {
         return session;
     }
 
+    private AttendanceManagementService serviceWithClock(Clock clock) {
+        return new AttendanceManagementService(
+                attendanceSessionRepository,
+                attendanceBreakRepository,
+                employeeAccountRepository,
+                scheduleManagementService,
+                scheduledLeaveRepository,
+                holidayRepository,
+                calculationService,
+                calendarService,
+                attendanceDayResultRepository,
+                taskTimerService,
+                auditLogService,
+                notificationService,
+                clock,
+                "Asia/Kolkata"
+        );
+    }
+
     private ScheduleResponse flexibleSchedule() {
         return new ScheduleResponse(
                 18L,
@@ -1060,6 +1259,21 @@ class AttendanceManagementServiceTest {
         session.setClockInSource("EMPLOYEE_WEB");
         session.setCreatedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
         session.setUpdatedAtUtc(LocalDateTime.of(2026, 12, 4, 19, 0));
+        return session;
+    }
+
+    private AttendanceSession sessionAt(Long id, LocalDate workday, String utcIn, String utcOut) {
+        AttendanceSession session = new AttendanceSession();
+        session.setId(id);
+        session.setEmployee(employee);
+        session.setWorkday(workday);
+        session.setClockInAtUtc(LocalDateTime.of(workday, LocalTime.parse(utcIn)));
+        session.setClockOutAtUtc(utcOut == null ? null : LocalDateTime.of(workday, LocalTime.parse(utcOut)));
+        session.setTimezoneId("Asia/Kolkata");
+        session.setClockInSource("EMPLOYEE_WEB");
+        session.setClockOutSource(utcOut == null ? null : "EMPLOYEE_WEB");
+        session.setCreatedAtUtc(session.getClockInAtUtc());
+        session.setUpdatedAtUtc(session.getClockInAtUtc());
         return session;
     }
 

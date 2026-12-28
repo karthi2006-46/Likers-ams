@@ -14,7 +14,6 @@ import {
   deleteSchedule,
   listScheduleAssignments,
   listSchedules,
-  setScheduleActive,
   updateSchedule,
   type ScheduleAssignment,
   type ScheduleDefinition,
@@ -25,7 +24,6 @@ import {
   createHoliday,
   deleteHoliday,
   listHolidays,
-  setHolidayActive,
   updateHoliday,
   type HolidayDefinition,
   type HolidayRecord,
@@ -189,17 +187,6 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
     }
   }
 
-  async function toggleSchedule(schedule: ScheduleRecord) {
-    setError(null)
-    try {
-      await setScheduleActive(schedule.id, !schedule.active)
-      setNotice(schedule.active ? 'Schedule deactivated.' : 'Schedule activated.')
-      await loadData()
-    } catch (saveError) {
-      setError(responseMessage(saveError, 'Schedule status could not be changed.'))
-    }
-  }
-
   async function submitAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (selectedScheduleId === null) return
@@ -262,17 +249,6 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
     }
   }
 
-  async function toggleHoliday(holiday: HolidayRecord) {
-    setError(null)
-    try {
-      await setHolidayActive(holiday.id, !holiday.active)
-      setNotice(holiday.active ? 'Holiday deactivated.' : 'Holiday activated.')
-      await loadData()
-    } catch (saveError) {
-      setError(responseMessage(saveError, 'Holiday status could not be changed.'))
-    }
-  }
-
   async function confirmDelete() {
     if (!deleteTarget) return
     setDeleting(true)
@@ -307,11 +283,9 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
   }
 
   const selectedSchedule = schedules.find((schedule) => schedule.id === selectedScheduleId)
-  const activeSchedules = schedules.filter((schedule) => schedule.active).length
-  const upcomingHolidays = holidays.filter((holiday) => holiday.active).length
-  const calendarEvents: CalendarEvent[] = holidays
-    .filter((holiday) => holiday.active)
-    .map((holiday) => ({
+  const activeSchedules = schedules.length
+  const upcomingHolidays = holidays.length
+  const calendarEvents: CalendarEvent[] = holidays.map((holiday) => ({
       id: holiday.id,
       date: holiday.holidayDate,
       label: holiday.name,
@@ -406,9 +380,6 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
               {schedules.map((schedule) => (
                 <Card key={schedule.id}>
                   <CardHeader
-                    action={
-                      <StatusBadge status={schedule.active ? 'ACTIVE' : 'INACTIVE'} />
-                    }
                     description={scheduleTypeLabels[schedule.scheduleType]}
                     icon={CalendarDays}
                     title={schedule.name}
@@ -445,13 +416,6 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                         variant="primary"
                       >
                         Assignments
-                      </Button>
-                      <Button
-                        onClick={() => void toggleSchedule(schedule)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        {schedule.active ? 'Deactivate' : 'Activate'}
                       </Button>
                       <Button
                         onClick={() =>
@@ -510,7 +474,7 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                   </p>
                 </div>
                 <p className="text-xs leading-5 text-slate-500">
-                  Deactivate a holiday to hide it from the calendar. Historical records keep their
+                  Deleted holidays disappear from the calendar. Historical records keep their
                   original dates.
                 </p>
               </CardBody>
@@ -520,7 +484,7 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
           {holidays.length > 0 ? (
             <Card>
               <CardHeader
-                description="Every holiday with its scope and status."
+                description="Every holiday with its scope."
                 icon={CalendarDays}
                 title="Holiday records"
               />
@@ -530,7 +494,7 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                     <caption className="sr-only">Holiday records</caption>
                     <thead className="bg-slate-50/80">
                       <tr>
-                        {['Date', 'Holiday', 'Type', 'Applies to', 'Status', 'Actions'].map(
+                        {['Date', 'Holiday', 'Type', 'Applies to', 'Actions'].map(
                           (heading) => (
                             <th
                               className="whitespace-nowrap border-b border-slate-200 px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500"
@@ -563,19 +527,9 @@ export default function ScheduleManagement({ onBack }: { onBack?: () => void } =
                                   .join(', ')}
                           </td>
                           <td className="px-4 py-3">
-                            <StatusBadge status={holiday.active ? 'ACTIVE' : 'INACTIVE'} />
-                          </td>
-                          <td className="px-4 py-3">
                             <div className="flex gap-2">
                               <Button onClick={() => startHolidayEdit(holiday)} size="sm">
                                 Edit
-                              </Button>
-                              <Button
-                                onClick={() => void toggleHoliday(holiday)}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                {holiday.active ? 'Deactivate' : 'Activate'}
                               </Button>
                               <Button
                                 onClick={() =>

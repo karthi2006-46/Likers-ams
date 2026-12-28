@@ -18,4 +18,9 @@ public interface AttendanceDayResultRepository extends JpaRepository<AttendanceD
             AttendanceDayStatus status,
             Pageable pageable
     );
+
+    boolean existsByWorkdayAndAttendanceStatus(
+            java.time.LocalDate workday,
+            AttendanceDayStatus status
+    );
 }

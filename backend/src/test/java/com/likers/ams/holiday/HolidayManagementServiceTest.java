@@ -1,5 +1,7 @@
 package com.likers.ams.holiday;
 
+import com.likers.ams.attendance.AttendanceDayResultRepository;
+import com.likers.ams.attendance.AttendanceDayStatus;
 import com.likers.ams.audit.AuditLogService;
 import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
@@ -38,6 +40,8 @@ class HolidayManagementServiceTest {
     @Mock
     private HolidayRepository holidayRepository;
     @Mock
+    private AttendanceDayResultRepository attendanceDayResultRepository;
+    @Mock
     private EmployeeAccountRepository employeeAccountRepository;
     @Mock
     private AuditLogService auditLogService;
@@ -48,6 +52,7 @@ class HolidayManagementServiceTest {
     void setUp() {
         service = new HolidayManagementService(
                 holidayRepository,
+                attendanceDayResultRepository,
                 employeeAccountRepository,
                 auditLogService,
                 Clock.fixed(NOW, ZoneOffset.UTC)
@@ -120,6 +125,73 @@ class HolidayManagementServiceTest {
                 .hasMessageContaining("selected employees are invalid");
 
         verify(holidayRepository, never()).save(any(Holiday.class));
+    }
+
+    @Test
+    void deletePhysicallyRemovesAnUnusedHolidayWithItsScopes() {
+        Holiday holiday = holiday();
+        HolidayScope scope = new HolidayScope();
+        scope.setEmployee(employee(EMPLOYEE_ID, EmployeeRole.EMPLOYEE));
+        scope.setHoliday(holiday);
+        holiday.getScopes().add(scope);
+        when(holidayRepository.findByIdForUpdate(HOLIDAY_ID)).thenReturn(Optional.of(holiday));
+        when(attendanceDayResultRepository.existsByWorkdayAndAttendanceStatus(
+                LocalDate.parse("2027-01-01"), AttendanceDayStatus.HOLIDAY))
+                .thenReturn(false);
+
+        service.delete(HOLIDAY_ID, ADMIN_ID);
+
+        assertThat(holiday.getScopes()).isEmpty();
+        verify(holidayRepository).delete(holiday);
+        verify(holidayRepository, never()).save(any(Holiday.class));
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("HOLIDAY_DELETED"), eq("HOLIDAY"), eq(HOLIDAY_ID.toString()),
+                any(),
+                org.mockito.ArgumentMatchers.argThat(values -> "PHYSICAL".equals(values.get("deleteType")))
+        );
+    }
+
+    @Test
+    void deleteSoftDeletesAHolidayUsedByAnAttendanceResult() {
+        Holiday holiday = holiday();
+        when(holidayRepository.findByIdForUpdate(HOLIDAY_ID)).thenReturn(Optional.of(holiday));
+        when(attendanceDayResultRepository.existsByWorkdayAndAttendanceStatus(
+                LocalDate.parse("2027-01-01"), AttendanceDayStatus.HOLIDAY))
+                .thenReturn(true);
+        when(holidayRepository.save(holiday)).thenReturn(holiday);
+
+        service.delete(HOLIDAY_ID, ADMIN_ID);
+
+        assertThat(holiday.isActive()).isFalse();
+        verify(holidayRepository, never()).delete(any(Holiday.class));
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("HOLIDAY_DELETED"), eq("HOLIDAY"), eq(HOLIDAY_ID.toString()),
+                any(),
+                org.mockito.ArgumentMatchers.argThat(values -> "SOFT".equals(values.get("deleteType")))
+        );
+    }
+
+    @Test
+    void listOnlyLoadsActiveHolidays() {
+        when(holidayRepository.searchHolidays(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+
+        service.list(null, null, org.springframework.data.domain.PageRequest.of(0, 20));
+
+        verify(holidayRepository).searchHolidays(null, null,
+                org.springframework.data.domain.PageRequest.of(0, 20));
+    }
+
+    private Holiday holiday() {
+        Holiday holiday = new Holiday();
+        holiday.setId(HOLIDAY_ID);
+        holiday.setHolidayDate(LocalDate.parse("2027-01-01"));
+        holiday.setName("Regional day");
+        holiday.setHolidayType("Local");
+        holiday.setAppliesGlobally(false);
+        holiday.setActive(true);
+        return holiday;
     }
 
     private HolidayRequest scopedHolidayRequest() {

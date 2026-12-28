@@ -26,6 +26,7 @@ const periodLabels: Record<AttendanceReportPeriod, string> = {
   DAILY: 'Daily',
   WEEKLY: 'Weekly',
   MONTHLY: 'Monthly',
+  YEARLY: 'Yearly',
 }
 
 function localDateInputValue(): string {

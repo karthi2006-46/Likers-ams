@@ -1,6 +1,7 @@
 import {
   Bell,
   CalendarDays,
+  CheckCircle2,
   CheckSquare,
   Clock3,
   ClipboardList,
@@ -127,6 +128,13 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: CheckSquare,
         roles: ['ADMIN'],
         description: 'Definitions and assignments',
+      },
+      {
+        label: 'Completed',
+        to: '/tasks/completed',
+        icon: CheckCircle2,
+        roles: ['ADMIN'],
+        description: 'Completed task history',
       },
     ],
   },

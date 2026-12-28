@@ -5,6 +5,14 @@ export function formatDuration(seconds: number): string {
   return `${hours}h ${minutes}m`
 }
 
+/** Late time is always displayed as hours and minutes (e.g. 1h 05m, 0h 20m). */
+export function formatLateMinutes(minutes: number): string {
+  const safe = Number.isFinite(minutes) ? Math.max(0, Math.floor(minutes)) : 0
+  const hours = Math.floor(safe / 60)
+  const remainder = safe % 60
+  return `${hours}h ${String(remainder).padStart(2, '0')}m`
+}
+
 export function formatDurationPrecise(seconds: number): string {
   const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
   const hours = Math.floor(safe / 3600)

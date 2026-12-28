@@ -22,6 +22,7 @@ public record PayrollReportRequest(
             case DAILY -> date;
             case WEEKLY -> date.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
             case MONTHLY -> date.withDayOfMonth(1);
+            case YEARLY -> date.withDayOfYear(1);
         };
     }
 
@@ -34,6 +35,7 @@ public record PayrollReportRequest(
             case DAILY -> start;
             case WEEKLY -> start.plusDays(6);
             case MONTHLY -> start.withDayOfMonth(start.lengthOfMonth());
+            case YEARLY -> start.withDayOfYear(start.lengthOfYear());
         };
     }
 }

@@ -1,10 +1,13 @@
 package com.likers.ams.task.api;
 
 import com.likers.ams.auth.AccountPrincipal;
+import com.likers.ams.report.AttendanceReportPeriod;
 import com.likers.ams.task.TaskAssignmentStatus;
+import com.likers.ams.task.TaskAssignmentTab;
 import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskManagementService;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -18,9 +21,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.Set;
 
 @RestController
@@ -47,12 +52,18 @@ public class EmployeeTaskController {
     }
 
     @GetMapping("/assignments")
-    public TaskPageResponse<TaskAssignmentResponse> myAssignments(
+    public TaskAssignmentPageResponse myAssignments(
             @AuthenticationPrincipal AccountPrincipal employee,
+            @RequestParam(defaultValue = "IN_PROGRESS") TaskAssignmentTab tab,
+            @RequestParam(defaultValue = "DAILY") AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @PageableDefault(size = 20, sort = "scheduledFor") Pageable pageable
     ) {
         return taskManagementService.myAssignments(
                 employee.getEmployeeId(),
+                tab,
+                period,
+                date,
                 bounded(pageable)
         );
     }

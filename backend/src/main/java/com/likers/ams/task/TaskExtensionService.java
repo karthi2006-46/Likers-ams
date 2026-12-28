@@ -126,8 +126,12 @@ public class TaskExtensionService {
     }
 
     @Transactional(readOnly = true)
-    public Page<TaskExtensionResponse> adminList(Pageable pageable) {
-        return requestRepository.findAllByOrderByRequestedAtUtcDesc(pageable)
+    public Page<TaskExtensionResponse> adminList(
+            LocalDateTime fromUtc,
+            LocalDateTime toUtcExclusive,
+            Pageable pageable
+    ) {
+        return requestRepository.findAdminInRange(fromUtc, toUtcExclusive, pageable)
                 .map(request -> TaskExtensionResponse.from(request, effectiveDueOn(request.getTaskAssignment())));
     }
 

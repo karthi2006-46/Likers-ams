@@ -68,7 +68,7 @@ public class AttendanceCalculationService {
         long shortfallSeconds = Math.max(0, requiredNetSeconds - netWorkSeconds);
         long overtimeSeconds = Math.max(
                 0,
-                netWorkSeconds - Duration.ofMinutes(OVERTIME_THRESHOLD_MINUTES).toSeconds()
+                netWorkSeconds - requiredNetSeconds
         );
 
         LocalDateTime firstClockIn = sessions.stream()

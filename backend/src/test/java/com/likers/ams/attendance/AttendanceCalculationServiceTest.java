@@ -5,6 +5,7 @@ import com.likers.ams.schedule.api.ScheduleResponse;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -174,6 +175,78 @@ class AttendanceCalculationServiceTest {
 
         assertThat(metrics.breakAllowanceSeconds()).isEqualTo(minutes(45));
         assertThat(metrics.breakTone()).isEqualTo(AttendanceTone.RED);
+    }
+
+    @Test
+    void flexibleThreeSessionsDeductAllBreaksAndComputeOvertimeAboveRequiredMinutes() {
+        AttendanceSession first = session(1L, ist("08:00"), ist("12:00"));
+        AttendanceSession second = session(2L, ist("13:00"), ist("17:00"));
+        AttendanceSession third = session(3L, ist("18:00"), ist("23:00"));
+        AttendanceMetrics metrics = service.calculate(
+                flexibleSchedule(480, 60),
+                AttendanceDayType.WORKING_DAY,
+                List.of(first, second, third),
+                List.of(
+                        breakOf(1L, first, ist("09:00"), ist("09:30")),
+                        breakOf(2L, second, ist("14:00"), ist("14:45")),
+                        breakOf(3L, third, ist("20:00"), ist("20:45"))
+                ),
+                KOLKATA,
+                NOW
+        );
+
+        assertThat(metrics.loginSeconds()).isEqualTo(hours(13));
+        assertThat(metrics.breakSeconds()).isEqualTo(minutes(120));
+        assertThat(metrics.netWorkSeconds()).isEqualTo(hours(11));
+        assertThat(metrics.breakTone()).isEqualTo(AttendanceTone.RED);
+        assertThat(metrics.overtimeSeconds()).isEqualTo(hours(3));
+        assertThat(metrics.shortfallSeconds()).isZero();
+        assertThat(metrics.late()).isFalse();
+        assertThat(metrics.lateMinutes()).isZero();
+    }
+
+    @Test
+    void flexibleOvertimeIsMeasuredFromTheSchedulesRequiredMinutes() {
+        AttendanceSession session = session(1L, ist("09:00"), ist("17:00"));
+        AttendanceMetrics metrics = service.calculate(
+                flexibleSchedule(240, null),
+                AttendanceDayType.WORKING_DAY,
+                List.of(session),
+                List.of(),
+                KOLKATA,
+                NOW
+        );
+
+        assertThat(metrics.requiredNetSeconds()).isEqualTo(minutes(240));
+        assertThat(metrics.netWorkSeconds()).isEqualTo(hours(8));
+        assertThat(metrics.overtimeSeconds()).isEqualTo(hours(4));
+        assertThat(metrics.late()).isFalse();
+    }
+
+    @Test
+    void midnightRolloverEarlySignInIsNotLateAndEarlyTimeCountsTowardOvertime() {
+        // 00:05 IST on 2026-12-06, fixed shift starting 09:00 IST.
+        LocalDateTime earlyIn = LocalDate.of(2026, 12, 6).atTime(0, 5)
+                .atZone(KOLKATA).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+        LocalDateTime endOfDay = LocalDate.of(2026, 12, 6).atTime(23, 59, 59)
+                .atZone(KOLKATA).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+        AttendanceSession session = session(1L, earlyIn, endOfDay);
+        AttendanceMetrics metrics = service.calculate(
+                fixedSchedule(10, null),
+                AttendanceDayType.WORKING_DAY,
+                List.of(session),
+                List.of(breakOf(1L, session, ist("13:00"), ist("14:00"))),
+                KOLKATA,
+                NOW
+        );
+
+        assertThat(metrics.late()).isFalse();
+        assertThat(metrics.lateMinutes()).isZero();
+        // 00:05-23:59:59 = 23h54m59s login minus 60m break = 22h54m59s net;
+        // overtime = 22h54m59s - 8h = 14h54m59s (the early 00:05-09:00 window counts).
+        assertThat(metrics.loginSeconds()).isEqualTo(23 * 3600L + 54 * 60 + 59);
+        assertThat(metrics.netWorkSeconds()).isEqualTo(metrics.loginSeconds() - 3600);
+        assertThat(metrics.overtimeSeconds()).isEqualTo(metrics.netWorkSeconds() - 8 * 3600L);
     }
 
     @Test

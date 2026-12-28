@@ -21,7 +21,7 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
 
     @Query("""
             select schedule from Schedule schedule
-            where (:active is null or schedule.active = :active)
+            where schedule.active = true
             """)
-    Page<Schedule> searchSchedules(@Param("active") Boolean active, Pageable pageable);
+    Page<Schedule> searchSchedules(Pageable pageable);
 }

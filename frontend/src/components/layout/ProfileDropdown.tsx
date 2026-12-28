@@ -1,19 +1,11 @@
-import { ChevronDown, KeyRound, LogOut, UserRound } from 'lucide-react'
+import { ChevronDown, KeyRound, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import type { AuthenticatedUser } from '../../api/auth'
 import { cn } from '../../lib/cn'
 import { Avatar } from '../ui/Avatar'
 
-export function ProfileDropdown({
-  onSignOut,
-  signingOut,
-  user,
-}: {
-  onSignOut: () => void
-  signingOut: boolean
-  user: AuthenticatedUser
-}) {
+export function ProfileDropdown({ user }: { user: AuthenticatedUser }) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -101,20 +93,6 @@ export function ProfileDropdown({
               <KeyRound aria-hidden="true" className="size-4" />
               Change password
             </Link>
-            <div className="my-1 h-px bg-slate-100" role="separator" />
-            <button
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={signingOut}
-              onClick={() => {
-                setOpen(false)
-                onSignOut()
-              }}
-              role="menuitem"
-              type="button"
-            >
-              <LogOut aria-hidden="true" className="size-4" />
-              {signingOut ? 'Signing out…' : 'Sign out'}
-            </button>
           </div>
         </>
       )}

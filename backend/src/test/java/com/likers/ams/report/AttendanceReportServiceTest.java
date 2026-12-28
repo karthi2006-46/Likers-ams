@@ -271,6 +271,83 @@ class AttendanceReportServiceTest {
     }
 
     @Test
+    void attendanceReportSumsSeveralSessionsWithinOneWorkday() {
+        EmployeeAccount employee = employee();
+        List<AttendanceSession> sessions = List.of(
+                session(701L, employee, ANCHOR_DATE),
+                session(702L, employee, ANCHOR_DATE),
+                session(703L, employee, ANCHOR_DATE)
+        );
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(
+                EMPLOYEE_ID, ANCHOR_DATE, ANCHOR_DATE
+        )).thenReturn(sessions);
+        when(attendanceManagementService.attendanceResponses(sessions)).thenReturn(List.of(
+                response(701L, EMPLOYEE_ID, ANCHOR_DATE, 14400, 1800),
+                response(702L, EMPLOYEE_ID, ANCHOR_DATE, 14400, 1800),
+                response(703L, EMPLOYEE_ID, ANCHOR_DATE, 12600, 2700)
+        ));
+
+        AttendanceReportResponse report = service.attendanceReport(
+                AttendanceReportPeriod.DAILY, ANCHOR_DATE, EMPLOYEE_ID
+        );
+
+        assertThat(report.totalSessions()).isEqualTo(3);
+        assertThat(report.completedSessions()).isEqualTo(3);
+        assertThat(report.totalWorkedSeconds()).isEqualTo(41400);
+        assertThat(report.totalBreakSeconds()).isEqualTo(6300);
+        assertThat(report.employees()).singleElement().satisfies(summary -> {
+            assertThat(summary.sessionCount()).isEqualTo(3);
+            assertThat(summary.completedSessionCount()).isEqualTo(3);
+            assertThat(summary.workedSeconds()).isEqualTo(41400);
+            assertThat(summary.breakSeconds()).isEqualTo(6300);
+        });
+    }
+
+    @Test
+    void payrollReportTotalsSeveralFlexibleSessionsInOneDayWithoutLate() {
+        EmployeeAccount employee = employee();
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(calendarService.scheduleFor(eq(EMPLOYEE_ID), any())).thenReturn(flexibleSchedule());
+        when(calendarService.dayType(eq(EMPLOYEE_ID), any(), any())).thenReturn(AttendanceDayType.WORKING_DAY);
+
+        AttendanceSession first = session(701L, employee, ANCHOR_DATE);
+        first.setClockInAtUtc(ist("09:00"));
+        first.setClockOutAtUtc(ist("13:00"));
+        first.setAttendanceDayStatus("PRESENT");
+        AttendanceSession second = session(702L, employee, ANCHOR_DATE);
+        second.setClockInAtUtc(ist("14:00"));
+        second.setClockOutAtUtc(ist("18:00"));
+        second.setAttendanceDayStatus("PRESENT");
+        AttendanceSession third = session(703L, employee, ANCHOR_DATE);
+        third.setClockInAtUtc(ist("19:00"));
+        third.setClockOutAtUtc(ist("23:00"));
+        third.setAttendanceDayStatus("PRESENT");
+        List<AttendanceSession> daySessions = List.of(first, second, third);
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, ANCHOR_DATE))
+                .thenReturn(daySessions);
+        when(attendanceBreakRepository.findByAttendanceSession_IdInOrderByStartedAtUtcAsc(List.of(701L, 702L, 703L)))
+                .thenReturn(List.of());
+
+        PayrollReport report = service.payrollReport(
+                new PayrollReportRequest(List.of(EMPLOYEE_ID), null, null, ANCHOR_DATE, ANCHOR_DATE),
+                "admin"
+        );
+
+        assertThat(report.rows()).singleElement().satisfies(row -> {
+            assertThat(row.status()).isEqualTo(PayrollDayStatus.PRESENT);
+            assertThat(row.signInAtUtc()).isEqualTo(ist("09:00"));
+            assertThat(row.signOutAtUtc()).isEqualTo(ist("23:00"));
+            assertThat(row.lateSeconds()).isZero();
+            assertThat(row.loginSeconds()).isEqualTo(12 * 3600);
+            assertThat(row.netWorkSeconds()).isEqualTo(12 * 3600);
+            assertThat(row.overtimeSeconds()).isEqualTo(4 * 3600);
+            assertThat(row.flags()).doesNotContain("Late");
+        });
+        assertThat(report.totals().get(0).presentDays()).isEqualTo(1);
+        assertThat(report.totals().get(0).netWorkSeconds()).isEqualTo(12 * 3600);
+    }
+
+    @Test
     void reportRangeAndEmployeeCapsAreRejected() {
         assertThatThrownBy(() -> service.payrollReport(
                 new PayrollReportRequest(
@@ -312,6 +389,15 @@ class AttendanceReportServiceTest {
                 17L, "Fixed 9-18", ScheduleType.FIXED,
                 java.time.LocalTime.of(9, 0), java.time.LocalTime.of(18, 0),
                 null, null, null, 10, null,
+                List.of(1, 2, 3, 4, 5, 6, 7), true,
+                LocalDateTime.of(2026, 1, 1, 0, 0), LocalDateTime.of(2026, 1, 1, 0, 0)
+        );
+    }
+
+    private ScheduleResponse flexibleSchedule() {
+        return new ScheduleResponse(
+                18L, "Flexible", ScheduleType.FLEXIBLE_DAILY,
+                null, null, 480, null, null, null, null,
                 List.of(1, 2, 3, 4, 5, 6, 7), true,
                 LocalDateTime.of(2026, 1, 1, 0, 0), LocalDateTime.of(2026, 1, 1, 0, 0)
         );

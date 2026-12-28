@@ -29,6 +29,7 @@ const EmployeeManagement = lazy(() => import('./features/employees/EmployeeManag
 const ScheduleManagement = lazy(() => import('./features/schedules/ScheduleManagement'))
 const LeaveManagement = lazy(() => import('./features/leave/LeaveManagement'))
 const TaskManagement = lazy(() => import('./features/tasks/TaskManagement'))
+const CompletedTasks = lazy(() => import('./features/tasks/CompletedTasks'))
 const AttendanceReports = lazy(() => import('./features/reports/AttendanceReports'))
 const PayrollReports = lazy(() => import('./features/reports/PayrollReports'))
 const Approvals = lazy(() => import('./features/approvals/Approvals'))
@@ -145,12 +146,7 @@ function App() {
         setUser(null)
         setNotice('Your session expired. Sign in again.')
       } else {
-        const status = (error as { response?: { status?: number } }).response?.status
-        setErrorMessage(
-          status === 409
-            ? 'End your break first'
-            : responseMessage(error, 'Sign-out failed. Try again.'),
-        )
+        setErrorMessage(responseMessage(error, 'Sign-out failed. Try again.'))
       }
     } finally {
       setSigningOut(false)
@@ -178,6 +174,7 @@ function App() {
         <Route
           element={
             <ApplicationLayout
+              onClearSignOutError={() => setErrorMessage(null)}
               onSignOut={() => void signOut()}
               signingOut={signingOut}
               signOutError={errorMessage}
@@ -259,6 +256,18 @@ function App() {
               isAdmin ? (
                 <Suspense fallback={<PageLoading label="Loading task management…" />}>
                   <TaskManagement />
+                </Suspense>
+              ) : (
+                <Navigate replace to="/" />
+              )
+            }
+          />
+          <Route
+            path="tasks/completed"
+            element={
+              isAdmin ? (
+                <Suspense fallback={<PageLoading label="Loading completed tasks…" />}>
+                  <CompletedTasks />
                 </Suspense>
               ) : (
                 <Navigate replace to="/" />

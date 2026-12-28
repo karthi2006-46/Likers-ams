@@ -303,6 +303,70 @@ class ScheduleManagementServiceTest {
     }
 
     @Test
+    void deletePhysicallyRemovesAnUnassignedScheduleAndAuditsIt() {
+        Schedule schedule = schedule(SCHEDULE_ID);
+        when(scheduleRepository.findByIdForUpdate(SCHEDULE_ID)).thenReturn(Optional.of(schedule));
+        when(assignmentRepository.countActiveAssignments(SCHEDULE_ID, LocalDate.parse("2026-12-05")))
+                .thenReturn(0L);
+        when(assignmentRepository.existsBySchedule_Id(SCHEDULE_ID)).thenReturn(false);
+
+        service.delete(SCHEDULE_ID, ADMIN_ID);
+
+        assertThat(schedule.getWorkingDays()).isEmpty();
+        verify(scheduleRepository).delete(schedule);
+        verify(scheduleRepository, never()).save(any(Schedule.class));
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("SCHEDULE_DELETED"), eq("SCHEDULE"), eq(SCHEDULE_ID.toString()),
+                org.mockito.ArgumentMatchers.argThat(values -> values.containsKey("workingDays")),
+                org.mockito.ArgumentMatchers.argThat(values -> "PHYSICAL".equals(values.get("deleteType")))
+        );
+    }
+
+    @Test
+    void deleteSoftDeletesAScheduleWithAssignmentHistoryToPreservePastShifts() {
+        Schedule schedule = schedule(SCHEDULE_ID);
+        when(scheduleRepository.findByIdForUpdate(SCHEDULE_ID)).thenReturn(Optional.of(schedule));
+        when(assignmentRepository.countActiveAssignments(SCHEDULE_ID, LocalDate.parse("2026-12-05")))
+                .thenReturn(0L);
+        when(assignmentRepository.existsBySchedule_Id(SCHEDULE_ID)).thenReturn(true);
+        when(scheduleRepository.save(schedule)).thenReturn(schedule);
+
+        service.delete(SCHEDULE_ID, ADMIN_ID);
+
+        assertThat(schedule.isActive()).isFalse();
+        verify(scheduleRepository, never()).delete(any(Schedule.class));
+        verify(auditLogService).record(
+                eq(ADMIN_ID), eq("SCHEDULE_DELETED"), eq("SCHEDULE"), eq(SCHEDULE_ID.toString()),
+                any(),
+                org.mockito.ArgumentMatchers.argThat(values -> "SOFT".equals(values.get("deleteType")))
+        );
+    }
+
+    @Test
+    void deleteRejectsActiveAssignmentsWithConflict() {
+        when(scheduleRepository.findByIdForUpdate(SCHEDULE_ID)).thenReturn(Optional.of(schedule(SCHEDULE_ID)));
+        when(assignmentRepository.countActiveAssignments(SCHEDULE_ID, LocalDate.parse("2026-12-05")))
+                .thenReturn(2L);
+
+        assertThatThrownBy(() -> service.delete(SCHEDULE_ID, ADMIN_ID))
+                .isInstanceOf(ScheduleConflictException.class)
+                .hasMessageContaining("active assignment");
+
+        verify(scheduleRepository, never()).delete(any(Schedule.class));
+        verify(scheduleRepository, never()).save(any(Schedule.class));
+        verify(auditLogService, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void listOnlyLoadsActiveSchedules() {
+        when(scheduleRepository.searchSchedules(any())).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+
+        service.list(org.springframework.data.domain.PageRequest.of(0, 20));
+
+        verify(scheduleRepository).searchSchedules(org.springframework.data.domain.PageRequest.of(0, 20));
+    }
+
+    @Test
     void refusesToEditAScheduleWithAssignmentHistory() {
         when(scheduleRepository.findByIdForUpdate(SCHEDULE_ID)).thenReturn(Optional.of(schedule(SCHEDULE_ID)));
         when(assignmentRepository.existsBySchedule_Id(SCHEDULE_ID)).thenReturn(true);

@@ -4,16 +4,23 @@ import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.AuthEventService;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.employee.EmployeeNotFoundException;
+import com.likers.ams.report.AttendanceReportPeriod;
+import com.likers.ams.report.CompanyPeriodResolver;
 import com.likers.ams.security.AbsoluteSessionExpirationFilter;
 import com.likers.ams.security.SecurityConfiguration;
+import com.likers.ams.task.TaskAssignmentTab;
 import com.likers.ams.task.TaskManagementService;
 import com.likers.ams.task.TaskAssignmentStatus;
 import com.likers.ams.task.TaskExtensionService;
 import com.likers.ams.task.TaskPriority;
 import com.likers.ams.task.TaskRecurrence;
 import com.likers.ams.task.TaskTimerService;
+import com.likers.ams.task.api.AdminTaskResponse;
+import com.likers.ams.task.api.CompletedTaskResponse;
 import com.likers.ams.task.api.EmployeeTaskController;
+import com.likers.ams.task.api.TaskAssignmentPageResponse;
 import com.likers.ams.task.api.TaskAssignmentResponse;
+import com.likers.ams.task.api.TaskAssignmentTabCounts;
 import com.likers.ams.task.api.TaskCommentResponse;
 import com.likers.ams.task.api.TaskController;
 import com.likers.ams.common.api.GlobalExceptionHandler;
@@ -78,20 +85,7 @@ class TaskControllerContractTest {
     @Test
     void adminCanCreateTaskWithCsrfProtection() throws Exception {
         when(taskManagementService.create(org.mockito.ArgumentMatchers.any(), eq(ADMIN_ID)))
-                .thenReturn(new TaskResponse(
-                        12L,
-                        "Prepare release notes",
-                        null,
-                        null,
-                        TaskPriority.MEDIUM,
-                        TaskRecurrence.NONE,
-                        null,
-                        null,
-                        false,
-                        ADMIN_ID,
-                        LocalDateTime.parse("2026-12-05T20:00:00"),
-                        LocalDateTime.parse("2026-12-05T20:00:00")
-                ));
+                .thenReturn(adminTaskResponse());
 
         mockMvc.perform(post("/api/v1/tasks")
                         .session(authenticatedSession())
@@ -113,45 +107,21 @@ class TaskControllerContractTest {
     }
 
     @Test
-    void adminCanListEditAndArchiveTasks() throws Exception {
-        TaskResponse activeTask = new TaskResponse(
-                12L,
-                "Prepare release notes",
-                null,
-                null,
-                TaskPriority.MEDIUM,
-                TaskRecurrence.NONE,
-                null,
-                null,
-                false,
-                ADMIN_ID,
-                LocalDateTime.parse("2026-12-05T20:00:00"),
-                LocalDateTime.parse("2026-12-05T20:00:00")
-        );
-        when(taskManagementService.listTasks(eq(false), any()))
+    void adminCanListAndEditTasksWithPeriodAndNoTaskFilter() throws Exception {
+        AdminTaskResponse activeTask = adminTaskResponse();
+        when(taskManagementService.listTasks(eq(AttendanceReportPeriod.WEEKLY), any(), any()))
                 .thenReturn(new TaskPageResponse<>(java.util.List.of(activeTask), 0, 100, 1, 1));
         when(taskManagementService.update(eq(12L), any(), eq(ADMIN_ID))).thenReturn(activeTask);
-        when(taskManagementService.archive(eq(12L), eq(ADMIN_ID))).thenReturn(new TaskResponse(
-                12L,
-                "Prepare release notes",
-                null,
-                null,
-                TaskPriority.MEDIUM,
-                TaskRecurrence.NONE,
-                null,
-                null,
-                true,
-                ADMIN_ID,
-                LocalDateTime.parse("2026-12-05T20:00:00"),
-                LocalDateTime.parse("2026-12-05T20:00:00")
-        ));
 
         mockMvc.perform(get("/api/v1/tasks")
                         .session(authenticatedSession())
+                        .param("period", "WEEKLY")
                         .param("size", "500")
                         .with(user(principal(EmployeeRole.ADMIN))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].id").value(12));
+                .andExpect(jsonPath("$.content[0].id").value(12))
+                .andExpect(jsonPath("$.content[0].assignedEmployeeName").value("Ada Lovelace"))
+                .andExpect(jsonPath("$.content[0].assignedEmployeeCode").value("EMP-42"));
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
                         "/api/v1/tasks/12")
@@ -168,14 +138,6 @@ class TaskControllerContractTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Prepare release notes"));
-
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(
-                        "/api/v1/tasks/12/archive")
-                        .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.ADMIN)))
-                        .with(csrf()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.archived").value(true));
     }
 
     @Test
@@ -222,11 +184,9 @@ class TaskControllerContractTest {
     void employeeCannotUseAdminTaskManagement() throws Exception {
         mockMvc.perform(get("/api/v1/tasks")
                         .session(authenticatedSession())
+                        .param("period", "WEEKLY")
                         .with(user(principal(EmployeeRole.EMPLOYEE))))
                 .andExpect(status().isForbidden());
-
-        verify(taskManagementService, never()).listTasks(org.mockito.ArgumentMatchers.anyBoolean(),
-                org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -252,11 +212,15 @@ class TaskControllerContractTest {
     }
 
     @Test
-    void employeeCannotArchiveTasks() throws Exception {
-        mockMvc.perform(patch("/api/v1/tasks/1/archive")
+    void employeeGets403OnCompletedAndTabListings() throws Exception {
+        mockMvc.perform(get("/api/v1/tasks/completed")
                         .session(authenticatedSession())
-                        .with(user(principal(EmployeeRole.EMPLOYEE)))
-                        .with(csrf()))
+                        .with(user(principal(EmployeeRole.EMPLOYEE))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/tasks/tabs")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.EMPLOYEE))))
                 .andExpect(status().isForbidden());
     }
 
@@ -266,6 +230,91 @@ class TaskControllerContractTest {
                         .session(authenticatedSession())
                         .with(user(principal(EmployeeRole.EMPLOYEE))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminTabAndCompletedListingsAcceptPeriodAndDateFilters() throws Exception {
+        when(taskManagementService.listAssignments(
+                eq(null),
+                eq(TaskAssignmentTab.EXTENSION_AND_DUE),
+                eq(AttendanceReportPeriod.WEEKLY),
+                eq(java.time.LocalDate.of(2026, 12, 9)),
+                any()))
+                .thenReturn(new TaskAssignmentPageResponse(
+                        java.util.List.of(),
+                        0,
+                        20,
+                        0,
+                        0,
+                        new TaskAssignmentTabCounts(1, 3, 4)
+                ));
+        when(taskManagementService.completedTasks(
+                eq(AttendanceReportPeriod.YEARLY),
+                eq(java.time.LocalDate.of(2028, 2, 29)),
+                any()))
+                .thenReturn(new TaskPageResponse<>(java.util.List.of(), 0, 20, 0, 0));
+
+        mockMvc.perform(get("/api/v1/tasks/tabs")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .param("tab", "EXTENSION_AND_DUE")
+                        .param("period", "WEEKLY")
+                        .param("date", "2026-12-09"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tabCounts.pending").value(4));
+
+        mockMvc.perform(get("/api/v1/tasks/completed")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .param("period", "YEARLY")
+                        .param("date", "2028-02-29"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray());
+    }
+
+    @Test
+    void employeeAssignmentListingUsesThePrincipalAndNotAClientEmployeeId() throws Exception {
+        when(taskManagementService.myAssignments(
+                eq(EMPLOYEE_ID),
+                eq(TaskAssignmentTab.IN_PROGRESS),
+                eq(AttendanceReportPeriod.DAILY),
+                org.mockito.ArgumentMatchers.isNull(),
+                any()))
+                .thenReturn(assignmentPage());
+
+        mockMvc.perform(get("/api/v1/employee/tasks/assignments")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.EMPLOYEE)))
+                        .param("employeeId", "99"))
+                .andExpect(status().isOk());
+
+        verify(taskManagementService).myAssignments(
+                eq(EMPLOYEE_ID),
+                eq(TaskAssignmentTab.IN_PROGRESS),
+                eq(AttendanceReportPeriod.DAILY),
+                org.mockito.ArgumentMatchers.isNull(),
+                any());
+    }
+
+    @Test
+    void invalidAssignmentTabPeriodOrDateReturnsBadRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/tasks/tabs")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .param("tab", "NOPE"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/tasks/tabs")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .param("tab", "COMPLETED"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/tasks/completed")
+                        .session(authenticatedSession())
+                        .with(user(principal(EmployeeRole.ADMIN)))
+                        .param("date", "2026-13-40"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -386,7 +435,7 @@ class TaskControllerContractTest {
 
     @Test
     void adminCanAssignTaskAndReadAssignmentComments() throws Exception {
-        when(taskManagementService.listAssignments(eq(12L), any()))
+        when(taskManagementService.listTaskAssignments(eq(12L), any()))
                 .thenReturn(new TaskPageResponse<>(java.util.List.of(), 0, 20, 0, 0));
         when(taskManagementService.assign(eq(12L), any(), eq(ADMIN_ID)))
                 .thenReturn(assignmentResponse(TaskAssignmentStatus.TODO));
@@ -425,8 +474,8 @@ class TaskControllerContractTest {
                 "Ready for review.",
                 LocalDateTime.parse("2026-12-05T20:00:00")
         );
-        when(taskManagementService.myAssignments(eq(EMPLOYEE_ID), any()))
-                .thenReturn(new TaskPageResponse<>(java.util.List.of(), 0, 20, 0, 0));
+        when(taskManagementService.myAssignments(eq(EMPLOYEE_ID), any(), any(), any(), any()))
+                .thenReturn(assignmentPage());
         when(taskManagementService.changeStatus(
                 eq(901L),
                 eq(TaskAssignmentStatus.IN_PROGRESS),
@@ -562,7 +611,43 @@ class TaskControllerContractTest {
                 0,
                 null,
                 null,
-                null
+                null,
+                false
+        );
+    }
+
+    private TaskAssignmentPageResponse assignmentPage() {
+        return new TaskAssignmentPageResponse(
+                java.util.List.of(),
+                0,
+                20,
+                0,
+                0,
+                new TaskAssignmentTabCounts(0, 0, 0)
+        );
+    }
+
+    private AdminTaskResponse adminTaskResponse() {
+        return new AdminTaskResponse(
+                12L,
+                "Prepare release notes",
+                null,
+                null,
+                TaskPriority.MEDIUM,
+                TaskRecurrence.NONE,
+                null,
+                null,
+                false,
+                ADMIN_ID,
+                LocalDateTime.parse("2026-12-05T20:00:00"),
+                LocalDateTime.parse("2026-12-05T20:00:00"),
+                901L,
+                EMPLOYEE_ID,
+                "Ada Lovelace",
+                "EMP-42",
+                "TODO",
+                false,
+                false
         );
     }
 
@@ -587,7 +672,8 @@ class TaskControllerContractTest {
                 1800,
                 LocalDateTime.parse("2026-12-05T20:00:00"),
                 ADMIN_ID,
-                null
+                null,
+                false
         );
     }
 
@@ -612,7 +698,8 @@ class TaskControllerContractTest {
                 1800,
                 null,
                 null,
-                "Please redo"
+                "Please redo",
+                false
         );
     }
 
@@ -667,6 +754,15 @@ class TaskControllerContractTest {
         @Bean
         TaskExtensionService taskExtensionService() {
             return org.mockito.Mockito.mock(TaskExtensionService.class);
+        }
+
+        @Bean
+        CompanyPeriodResolver companyPeriodResolver() {
+            return new CompanyPeriodResolver(
+                    java.time.Clock.fixed(java.time.Instant.parse("2026-12-05T04:00:00Z"),
+                            java.time.ZoneOffset.UTC),
+                    "Asia/Kolkata"
+            );
         }
     }
 }
