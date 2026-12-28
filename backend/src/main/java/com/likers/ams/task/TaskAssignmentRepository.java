@@ -18,6 +18,8 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
 
     Page<TaskAssignment> findByEmployee_Id(Long employeeId, Pageable pageable);
 
+    Optional<TaskAssignment> findByIdAndEmployee_Id(Long assignmentId, Long employeeId);
+
     boolean existsByTask_Id(Long taskId);
 
     @Query("""
@@ -50,6 +52,24 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
               and assignment.completedAtUtc < :toUtc
             """)
     Page<TaskAssignment> findCompletedInPeriod(
+            @Param("fromUtc") LocalDateTime fromUtc,
+            @Param("toUtc") LocalDateTime toUtc,
+            Pageable pageable);
+
+    /**
+     * Self-service completed history: only the caller's own admin-completed rows
+     * (completed_at_utc NOT NULL), including legacy archived DONE rows backfilled
+     * by V2 with completed_at_utc = updated_at_utc. Waiting/open rows are excluded.
+     */
+    @Query("""
+            select assignment from TaskAssignment assignment
+            where assignment.employee.id = :employeeId
+              and assignment.completedAtUtc is not null
+              and assignment.completedAtUtc >= :fromUtc
+              and assignment.completedAtUtc < :toUtc
+            """)
+    Page<TaskAssignment> findCompletedByEmployeeInPeriod(
+            @Param("employeeId") Long employeeId,
             @Param("fromUtc") LocalDateTime fromUtc,
             @Param("toUtc") LocalDateTime toUtc,
             Pageable pageable);

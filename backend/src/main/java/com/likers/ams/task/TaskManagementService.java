@@ -10,6 +10,9 @@ import com.likers.ams.report.CompanyPeriodResolver;
 import com.likers.ams.task.api.AdminTaskResponse;
 import com.likers.ams.task.api.CompletedTaskExtensionResponse;
 import com.likers.ams.task.api.CompletedTaskResponse;
+import com.likers.ams.task.api.EmployeeCompletedExtensionResponse;
+import com.likers.ams.task.api.EmployeeCompletedTaskDetailsResponse;
+import com.likers.ams.task.api.EmployeeCompletedTaskResponse;
 import com.likers.ams.task.api.TaskAssignmentPageResponse;
 import com.likers.ams.task.api.TaskAssignmentRequest;
 import com.likers.ams.task.api.TaskAssignmentResponse;
@@ -432,6 +435,94 @@ public class TaskManagementService {
         Page<TaskAssignment> page = taskAssignmentRepository.findCompletedInPeriod(
                 range.fromUtcInclusive(), range.toUtcExclusive(), stableAssignmentSort(pageable));
         return TaskPageResponse.from(page.map(this::toCompletedTaskResponse));
+    }
+
+    /** Self-service completed history: only the caller's own admin-completed rows. */
+    @Transactional(readOnly = true)
+    public TaskPageResponse<EmployeeCompletedTaskResponse> employeeCompletedTasks(
+            Long employeeId,
+            AttendanceReportPeriod period,
+            LocalDate date,
+            Pageable pageable
+    ) {
+        CompanyPeriodResolver.ReportPeriodRange range = companyPeriodResolver.resolve(period, date);
+        range.validate();
+        Pageable stable = stableCompletedSort(pageable);
+        Page<TaskAssignment> page = taskAssignmentRepository.findCompletedByEmployeeInPeriod(
+                employeeId, range.fromUtcInclusive(), range.toUtcExclusive(), stable);
+        return TaskPageResponse.from(page.map(this::toEmployeeCompletedTaskResponse));
+    }
+
+    /** Self-service details for one of the caller's own completed assignments. */
+    @Transactional(readOnly = true)
+    public EmployeeCompletedTaskDetailsResponse employeeCompletedTaskDetails(
+            Long employeeId,
+            Long assignmentId
+    ) {
+        TaskAssignment assignment = taskAssignmentRepository.findByIdAndEmployee_Id(assignmentId, employeeId)
+                .filter(TaskAssignment::isCompleted)
+                .orElseThrow(() -> new TaskNotFoundException(assignmentId));
+        EmployeeCompletedTaskResponse row = toEmployeeCompletedTaskResponse(assignment);
+        List<EmployeeCompletedTaskDetailsResponse.EmployeeTaskCommentResponse> comments =
+                taskCommentRepository.findByTaskAssignment_IdOrderByCreatedAtUtcDesc(assignmentId)
+                        .stream()
+                        .map(comment -> new EmployeeCompletedTaskDetailsResponse.EmployeeTaskCommentResponse(
+                                comment.getCommentText(),
+                                comment.getCreatedAtUtc()
+                        ))
+                        .toList();
+        List<EmployeeCompletedTaskDetailsResponse.EmployeeTaskTimerSegmentResponse> segments =
+                taskTimerRepository.findByTaskAssignment_IdOrderByStartedAtUtcAsc(assignmentId)
+                        .stream()
+                        .map(timer -> new EmployeeCompletedTaskDetailsResponse.EmployeeTaskTimerSegmentResponse(
+                                timer.getStartedAtUtc(),
+                                timer.getEndedAtUtc(),
+                                timerDuration(timer, clock.instant())
+                        ))
+                        .toList();
+        return new EmployeeCompletedTaskDetailsResponse(row, comments, segments);
+    }
+
+    /** Always completed_at_utc DESC with assignment id DESC as a stable tiebreaker. */
+    private Pageable stableCompletedSort(Pageable pageable) {
+        if (pageable.getPageNumber() < 0 || pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+            throw new TaskValidationException("Invalid page or size.");
+        }
+        return PageRequest.of(
+                pageable.getPageNumber(),
+                pageable.getPageSize(),
+                Sort.by(Sort.Order.desc("completedAtUtc"), Sort.Order.desc("id"))
+        );
+    }
+
+    private EmployeeCompletedTaskResponse toEmployeeCompletedTaskResponse(TaskAssignment assignment) {
+        Task task = assignment.getTask();
+        EmployeeAccount completedBy = assignment.getCompletedBy();
+        List<EmployeeCompletedExtensionResponse> extensions = taskExtensionRequestRepository
+                .findByTaskAssignment_IdOrderByRequestedAtUtcAsc(assignment.getId()).stream()
+                .filter(request -> request.getEmployee().getId().equals(assignment.getEmployee().getId()))
+                .map(request -> new EmployeeCompletedExtensionResponse(
+                        request.getStatus(),
+                        request.getReason(),
+                        request.getRequestedAtUtc(),
+                        request.getReviewedAtUtc(),
+                        request.getReviewerReason()
+                ))
+                .toList();
+        return new EmployeeCompletedTaskResponse(
+                assignment.getId(),
+                assignment.getTaskTitleSnapshot(),
+                task.getDescription(),
+                task.getProjectName(),
+                task.getPriority(),
+                task.getDueOn(),
+                assignment.getCompletedAtUtc(),
+                completedBy == null ? null : fullName(completedBy),
+                assignment.getAdminNote(),
+                totalWorkedSeconds(assignment.getId()),
+                task.isArchived(),
+                extensions
+        );
     }
 
     private void stopRunningTimers(

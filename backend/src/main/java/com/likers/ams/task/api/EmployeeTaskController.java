@@ -51,6 +51,28 @@ public class EmployeeTaskController {
         this.taskExtensionService = taskExtensionService;
     }
 
+    /** Self-service completed task history: admin-completed assignments of the caller only. */
+    @GetMapping("/completed")
+    public TaskPageResponse<EmployeeCompletedTaskResponse> myCompletedTasks(
+            @AuthenticationPrincipal AccountPrincipal employee,
+            @RequestParam(defaultValue = "DAILY") AttendanceReportPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @PageableDefault(size = 20) Pageable pageable
+    ) {
+        return taskManagementService.employeeCompletedTasks(
+                employee.getEmployeeId(), period, date, pageable);
+    }
+
+    /** Self-service completed task details; 404 for assignments not owned or not completed. */
+    @GetMapping("/completed/{assignmentId}")
+    public EmployeeCompletedTaskDetailsResponse myCompletedTaskDetails(
+            @PathVariable Long assignmentId,
+            @AuthenticationPrincipal AccountPrincipal employee
+    ) {
+        return taskManagementService.employeeCompletedTaskDetails(
+                employee.getEmployeeId(), assignmentId);
+    }
+
     @GetMapping("/assignments")
     public TaskAssignmentPageResponse myAssignments(
             @AuthenticationPrincipal AccountPrincipal employee,
