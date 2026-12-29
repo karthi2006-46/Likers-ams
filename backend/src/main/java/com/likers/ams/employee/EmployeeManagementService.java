@@ -10,6 +10,9 @@ import com.likers.ams.employee.api.EmployeeCreateRequest;
 import com.likers.ams.employee.api.EmployeePageResponse;
 import com.likers.ams.employee.api.EmployeeResponse;
 import com.likers.ams.employee.api.EmployeeUpdateRequest;
+import com.likers.ams.notification.WelcomeEmailService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,11 +32,14 @@ import java.util.Map;
 
 @Service
 public class EmployeeManagementService {
+    private static final Logger log = LoggerFactory.getLogger(EmployeeManagementService.class);
+
     private final EmployeeAccountRepository employeeAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordPolicy passwordPolicy;
     private final AuditLogService auditLogService;
     private final SessionRegistry sessionRegistry;
+    private final WelcomeEmailService welcomeEmailService;
     private final Clock clock;
 
     public EmployeeManagementService(
@@ -42,6 +48,7 @@ public class EmployeeManagementService {
             PasswordPolicy passwordPolicy,
             AuditLogService auditLogService,
             SessionRegistry sessionRegistry,
+            WelcomeEmailService welcomeEmailService,
             Clock clock
     ) {
         this.employeeAccountRepository = employeeAccountRepository;
@@ -49,6 +56,7 @@ public class EmployeeManagementService {
         this.passwordPolicy = passwordPolicy;
         this.auditLogService = auditLogService;
         this.sessionRegistry = sessionRegistry;
+        this.welcomeEmailService = welcomeEmailService;
         this.clock = clock;
     }
 
@@ -90,6 +98,7 @@ public class EmployeeManagementService {
                 null,
                 snapshot(saved)
         );
+        prepareWelcomeEmailAfterCommit(saved, request.initialPassword());
         return toResponse(saved);
     }
 
@@ -176,6 +185,28 @@ public class EmployeeManagementService {
         return employeeAccountRepository.findByIdForUpdate(employeeId)
                 .filter(account -> account.getRole() == EmployeeRole.EMPLOYEE)
                 .orElseThrow(() -> new EmployeeNotFoundException(employeeId));
+    }
+
+    private void prepareWelcomeEmailAfterCommit(EmployeeAccount account, String temporaryPassword) {
+        Runnable prepare = () -> {
+            try {
+                welcomeEmailService.prepare(account, temporaryPassword);
+            } catch (RuntimeException exception) {
+                // A welcome email problem must never fail or roll back employee creation.
+                log.warn("Welcome email enqueue failed for employee {}: {}",
+                        account.getId(), exception.getClass().getSimpleName());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    prepare.run();
+                }
+            });
+        } else {
+            prepare.run();
+        }
     }
 
     private void expireSessionsAfterCommit(EmployeeAccount account) {

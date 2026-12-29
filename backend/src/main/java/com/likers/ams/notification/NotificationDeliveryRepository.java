@@ -5,12 +5,18 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 public interface NotificationDeliveryRepository extends JpaRepository<NotificationDelivery, Long> {
     List<NotificationDelivery> findByChannelAndStatusOrderByCreatedAtUtcAsc(
             NotificationChannel channel,
             NotificationDeliveryStatus status,
             Pageable pageable
+    );
+
+    Optional<NotificationDelivery> findByNotification_IdAndChannel(
+            Long notificationId,
+            NotificationChannel channel
     );
 
     long countByChannelAndStatusAndSentAtUtcBetween(

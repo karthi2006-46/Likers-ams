@@ -286,12 +286,12 @@ export function EmployeeDashboard() {
           correction from My attendance or ask an administrator to review it.
         </div>
       )}
-      {current.needsReview && !current.incomplete && (
+      {/* {current.needsReview && !current.incomplete && (
         <div className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-sm text-amber-900">
           <span className="font-semibold">Needs review.</span> An administrator will check this
           attendance record.
         </div>
-      )}
+      )} */}
 
       <section aria-label="Today's summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardStatCard

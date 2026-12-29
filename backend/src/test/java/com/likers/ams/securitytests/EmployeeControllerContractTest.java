@@ -229,5 +229,10 @@ class EmployeeControllerContractTest {
             return org.mockito.Mockito.mock(EmployeeManagementService.class);
         }
 
+        @Bean
+        com.likers.ams.notification.WelcomeEmailService welcomeEmailService() {
+            return org.mockito.Mockito.mock(com.likers.ams.notification.WelcomeEmailService.class);
+        }
+
     }
 }

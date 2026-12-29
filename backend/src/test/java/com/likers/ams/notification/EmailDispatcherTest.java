@@ -30,6 +30,7 @@ class EmailDispatcherTest {
     @Mock private NotificationDeliveryRepository deliveryRepository;
     @Mock private EmailSender emailSender;
     @Mock private EmailTemplates emailTemplates;
+    @Mock private TransientEmailBodyStore transientBodyStore;
 
     private EmailDispatcher dispatcher;
 
@@ -39,6 +40,7 @@ class EmailDispatcherTest {
                 deliveryRepository,
                 emailSender,
                 emailTemplates,
+                transientBodyStore,
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 "Asia/Kolkata",
                 2,
@@ -83,7 +85,7 @@ class EmailDispatcherTest {
     @Test
     void sendsCriticalNotificationsFirst() {
         dispatcher = new EmailDispatcher(
-                deliveryRepository, emailSender, emailTemplates,
+                deliveryRepository, emailSender, emailTemplates, transientBodyStore,
                 Clock.fixed(NOW, ZoneOffset.UTC), "Asia/Kolkata", 1, true);
         NotificationDelivery normal = delivery("TASK", 0);
         NotificationDelivery critical = delivery("ATTENDANCE", 0);
@@ -144,12 +146,85 @@ class EmailDispatcherTest {
     @Test
     void doesNothingWhenEmailDeliveryIsDisabled() {
         EmailDispatcher disabled = new EmailDispatcher(
-                deliveryRepository, emailSender, emailTemplates,
+                deliveryRepository, emailSender, emailTemplates, transientBodyStore,
                 Clock.fixed(NOW, ZoneOffset.UTC), "Asia/Kolkata", 90, false);
 
         disabled.dispatch();
 
         verifyNoInteractions(deliveryRepository, emailSender);
+    }
+
+    @Test
+    void welcomeEmailUsesTransientBodyAndRemovesItAfterSending() {
+        NotificationDelivery delivery = delivery("ACCOUNT", 0);
+        delivery.getNotification().setIdempotencyKey("WELCOME:42");
+        EmailMessage transientBody = new EmailMessage(
+                "employee@example.test", "Welcome", "temp secret", "<p>temp secret</p>");
+        when(deliveryRepository.findByChannelAndStatusOrderByCreatedAtUtcAsc(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.PENDING), any(Pageable.class)))
+                .thenReturn(List.of(delivery));
+        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
+                .thenReturn(0L);
+        when(transientBodyStore.get(delivery.getId())).thenReturn(java.util.Optional.of(transientBody));
+
+        dispatcher.dispatch();
+
+        verify(emailSender).send(transientBody);
+        verify(emailTemplates, never()).from(any());
+        verify(transientBodyStore).remove(delivery.getId());
+        org.assertj.core.api.Assertions.assertThat(delivery.getStatus())
+                .isEqualTo(NotificationDeliveryStatus.SENT);
+    }
+
+    @Test
+    void welcomeEmailWithoutTransientBodyFailsWithBodyExpiredAndDoesNotSend() {
+        NotificationDelivery welcome = delivery("ACCOUNT", 0);
+        welcome.getNotification().setIdempotencyKey("WELCOME:42");
+        NotificationDelivery otherPending = delivery("TASK", 0);
+        when(deliveryRepository.findByChannelAndStatusOrderByCreatedAtUtcAsc(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.PENDING), any(Pageable.class)))
+                .thenReturn(List.of(welcome, otherPending));
+        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
+                .thenReturn(0L);
+        when(transientBodyStore.get(welcome.getId())).thenReturn(java.util.Optional.empty());
+        when(emailTemplates.from(otherPending.getNotification()))
+                .thenReturn(new EmailMessage("to@test", "s", "t", "h"));
+
+        dispatcher.dispatch();
+
+        org.assertj.core.api.Assertions.assertThat(welcome.getStatus())
+                .isEqualTo(NotificationDeliveryStatus.FAILED);
+        org.assertj.core.api.Assertions.assertThat(welcome.getLastError()).isEqualTo("BODY_EXPIRED");
+        org.assertj.core.api.Assertions.assertThat(otherPending.getStatus())
+                .isEqualTo(NotificationDeliveryStatus.SENT);
+        verify(emailSender, org.mockito.Mockito.times(1)).send(any(EmailMessage.class));
+        verify(emailTemplates).from(otherPending.getNotification());
+        verify(emailTemplates, never()).from(welcome.getNotification());
+    }
+
+    @Test
+    void welcomeEmailKeepsTransientBodyDuringRetriesAndRemovesItOnPermanentFailure() {
+        NotificationDelivery delivery = delivery("ACCOUNT", 4);
+        delivery.getNotification().setIdempotencyKey("WELCOME:42");
+        EmailMessage transientBody = new EmailMessage(
+                "employee@example.test", "Welcome", "temp secret", "<p>temp secret</p>");
+        when(deliveryRepository.findByChannelAndStatusOrderByCreatedAtUtcAsc(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.PENDING), any(Pageable.class)))
+                .thenReturn(List.of(delivery));
+        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
+                .thenReturn(0L);
+        when(transientBodyStore.get(delivery.getId())).thenReturn(java.util.Optional.of(transientBody));
+        doThrow(new IllegalStateException("smtp down")).when(emailSender).send(any());
+
+        dispatcher.dispatch();
+
+        org.assertj.core.api.Assertions.assertThat(delivery.getStatus())
+                .isEqualTo(NotificationDeliveryStatus.FAILED);
+        org.assertj.core.api.Assertions.assertThat(delivery.getLastError()).isEqualTo("IllegalStateException");
+        verify(transientBodyStore).remove(delivery.getId());
     }
 
     private NotificationDelivery delivery(String category, int attempts) {

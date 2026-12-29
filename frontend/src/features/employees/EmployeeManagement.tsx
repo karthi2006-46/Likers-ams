@@ -13,6 +13,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import {
   createEmployee,
+  getWelcomeEmailStatus,
   listEmployees,
   setEmployeeActive,
   updateEmployee,
@@ -133,6 +134,22 @@ export default function EmployeeManagement({ onBack }: { onBack?: () => void } =
     setReloadCount((current) => current + 1)
   }, [])
 
+  async function showWelcomeEmailFailureNotice(employeeId: number) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        const status = await getWelcomeEmailStatus(employeeId)
+        if (status.message) {
+          setNotice(status.message)
+          return
+        }
+        if (status.status !== 'PENDING') return
+      } catch {
+        return
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1000))
+    }
+  }
+
   async function saveEmployee(values: EmployeeFormValues) {
     setSaving(true)
     setActionError(null)
@@ -143,10 +160,11 @@ export default function EmployeeManagement({ onBack }: { onBack?: () => void } =
           ...profileRequest(values),
           initialPassword: values.initialPassword,
         }
-        await createEmployee(request)
+        const created = await createEmployee(request)
         setNotice(
           'Employee created. The employee must change the temporary password at first sign-in.',
         )
+        void showWelcomeEmailFailureNotice(created.id)
       } else if (editing) {
         await updateEmployee(editing.id, profileRequest(values))
         setNotice('Employee details updated.')

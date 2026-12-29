@@ -20,6 +20,9 @@ public class NotificationService {
     public static final List<String> KNOWN_CATEGORIES =
             List.of("ATTENDANCE", "ACCOUNT", "TASK", "REPORT", "LEAVE");
 
+    /** Stable idempotency key prefix for password-free welcome notifications. */
+    public static final String WELCOME_KEY_PREFIX = "WELCOME:";
+
     private final NotificationRepository notificationRepository;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final NotificationDeliveryRepository deliveryRepository;
@@ -53,6 +56,22 @@ public class NotificationService {
             String message,
             String idempotencyKey
     ) {
+        notifyEmployee(employeeId, category, title, message, idempotencyKey, true);
+    }
+
+    /**
+     * Single notification entry point. Pass {@code includeEmail = false} when an
+     * email delivery must not be enqueued (for example while email is disabled).
+     */
+    @Transactional
+    public void notifyEmployee(
+            Long employeeId,
+            String category,
+            String title,
+            String message,
+            String idempotencyKey,
+            boolean includeEmail
+    ) {
         if (notificationRepository.existsByEmployeeIdAndIdempotencyKey(employeeId, idempotencyKey)) {
             return;
         }
@@ -74,7 +93,7 @@ public class NotificationService {
         inApp.setCreatedAtUtc(now);
         deliveryRepository.save(inApp);
 
-        if (emailAllowed(employeeId, category)) {
+        if (includeEmail && emailAllowed(employeeId, category)) {
             NotificationDelivery email = new NotificationDelivery();
             email.setNotification(saved);
             email.setChannel(NotificationChannel.EMAIL);

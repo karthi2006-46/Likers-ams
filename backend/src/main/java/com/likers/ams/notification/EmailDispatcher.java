@@ -16,16 +16,21 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Scheduled email dispatcher (never called from an HTTP request). Respects the
  * daily quota in the company timezone, sends critical notifications first,
  * retries up to 5 attempts and then marks the delivery FAILED. A mail outage
  * only updates delivery rows - it can never break sign-in, clock-in, breaks or
- * corrections.
+ * corrections. Welcome emails use an in-memory transient body store so that a
+ * temporary password is never persisted; if that body expires or is lost on
+ * restart, the delivery fails with BODY_EXPIRED instead of sending a placeholder.
  */
 @Service
 public class EmailDispatcher {
+    public static final String BODY_EXPIRED = "BODY_EXPIRED";
+
     private static final Logger log = LoggerFactory.getLogger(EmailDispatcher.class);
     private static final int MAX_ATTEMPTS = 5;
     private static final int BATCH_SIZE = 50;
@@ -34,6 +39,7 @@ public class EmailDispatcher {
     private final NotificationDeliveryRepository deliveryRepository;
     private final EmailSender emailSender;
     private final EmailTemplates emailTemplates;
+    private final TransientEmailBodyStore transientBodyStore;
     private final Clock clock;
     private final String companyTimeZone;
     private final int dailyLimit;
@@ -43,6 +49,7 @@ public class EmailDispatcher {
             NotificationDeliveryRepository deliveryRepository,
             EmailSender emailSender,
             EmailTemplates emailTemplates,
+            TransientEmailBodyStore transientBodyStore,
             Clock clock,
             @Value("${ams.company-time-zone:}") String companyTimeZone,
             @Value("${ams.notifications.email.daily-limit:90}") int dailyLimit,
@@ -51,6 +58,7 @@ public class EmailDispatcher {
         this.deliveryRepository = deliveryRepository;
         this.emailSender = emailSender;
         this.emailTemplates = emailTemplates;
+        this.transientBodyStore = transientBodyStore;
         this.clock = clock;
         this.companyTimeZone = companyTimeZone;
         this.dailyLimit = dailyLimit;
@@ -92,8 +100,23 @@ public class EmailDispatcher {
                 // Quota reached: the rest stays PENDING for the next day.
                 break;
             }
+            boolean welcomeDelivery = isWelcomeDelivery(delivery);
+            Optional<EmailMessage> transientBody = welcomeDelivery
+                    ? transientBodyStore.get(delivery.getId())
+                    : Optional.empty();
+            if (welcomeDelivery && transientBody.isEmpty()) {
+                delivery.setAttempts(delivery.getAttempts() + 1);
+                delivery.setStatus(NotificationDeliveryStatus.FAILED);
+                delivery.setLastError(BODY_EXPIRED);
+                deliveryRepository.save(delivery);
+                log.warn("Welcome email delivery {} could not be sent: body expired", delivery.getId());
+                continue;
+            }
             try {
-                emailSender.send(emailTemplates.from(delivery.getNotification()));
+                EmailMessage message = transientBody
+                        .orElseGet(() -> emailTemplates.from(delivery.getNotification()));
+                emailSender.send(message);
+                transientBody.ifPresent(body -> transientBodyStore.remove(delivery.getId()));
                 delivery.setAttempts(delivery.getAttempts() + 1);
                 delivery.setStatus(NotificationDeliveryStatus.SENT);
                 delivery.setSentAtUtc(nowUtc);
@@ -104,6 +127,7 @@ public class EmailDispatcher {
                 delivery.setAttempts(attempts);
                 delivery.setLastError(truncate(exception.getClass().getSimpleName()));
                 if (attempts >= MAX_ATTEMPTS) {
+                    transientBody.ifPresent(body -> transientBodyStore.remove(delivery.getId()));
                     delivery.setStatus(NotificationDeliveryStatus.FAILED);
                 }
                 log.warn(
@@ -115,6 +139,12 @@ public class EmailDispatcher {
             }
             deliveryRepository.save(delivery);
         }
+    }
+
+    private boolean isWelcomeDelivery(NotificationDelivery delivery) {
+        String key = delivery.getNotification() == null
+                ? null : delivery.getNotification().getIdempotencyKey();
+        return key != null && key.startsWith(NotificationService.WELCOME_KEY_PREFIX);
     }
 
     private String truncate(String value) {

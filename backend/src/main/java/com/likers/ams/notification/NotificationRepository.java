@@ -33,6 +33,8 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     Optional<Notification> findByIdAndEmployeeId(Long id, Long employeeId);
 
+    Optional<Notification> findByEmployeeIdAndIdempotencyKey(Long employeeId, String idempotencyKey);
+
     boolean existsByEmployeeIdAndIdempotencyKey(Long employeeId, String idempotencyKey);
 
     long countByEmployeeIdAndReadAtUtcIsNull(Long employeeId);

@@ -15,17 +15,29 @@ public class PasswordPolicy {
         this.securityProperties = securityProperties;
     }
 
+    public int minimumLength() {
+        return securityProperties.password().minimumLength();
+    }
+
+    public int maxUtf8Bytes() {
+        return MAX_BCRYPT_PASSWORD_BYTES;
+    }
+
+    /** Human-readable rules derived from the real configuration and policy, never hard-coded in templates. */
+    public String rulesDescription() {
+        return "At least " + minimumLength() + " characters and at most "
+                + MAX_BCRYPT_PASSWORD_BYTES + " UTF-8 bytes.";
+    }
+
     public void validate(String password) {
-        if (password == null || password.length() < securityProperties.password().minimumLength()) {
+        if (password == null || password.length() < minimumLength()) {
             throw new PasswordPolicyViolationException(
-                    "Password must be at least "
-                            + securityProperties.password().minimumLength()
-                            + " characters long."
+                    "Password must be at least " + minimumLength() + " characters long."
             );
         }
-        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES) {
+        if (password.getBytes(StandardCharsets.UTF_8).length > maxUtf8Bytes()) {
             throw new PasswordPolicyViolationException(
-                    "Password must not exceed " + MAX_BCRYPT_PASSWORD_BYTES + " UTF-8 bytes."
+                    "Password must not exceed " + maxUtf8Bytes() + " UTF-8 bytes."
             );
         }
     }

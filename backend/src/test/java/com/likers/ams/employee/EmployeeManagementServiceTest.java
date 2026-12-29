@@ -10,6 +10,7 @@ import com.likers.ams.auth.PasswordPolicyViolationException;
 import com.likers.ams.security.AmsSecurityProperties;
 import com.likers.ams.employee.api.EmployeeCreateRequest;
 import com.likers.ams.employee.api.EmployeeUpdateRequest;
+import com.likers.ams.notification.WelcomeEmailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +56,8 @@ class EmployeeManagementServiceTest {
     private AuditLogService auditLogService;
     @Mock
     private SessionRegistry sessionRegistry;
+    @Mock
+    private WelcomeEmailService welcomeEmailService;
 
     private EmployeeManagementService service;
 
@@ -72,6 +75,7 @@ class EmployeeManagementServiceTest {
                 new PasswordPolicy(properties),
                 auditLogService,
                 sessionRegistry,
+                welcomeEmailService,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
     }
@@ -112,6 +116,41 @@ class EmployeeManagementServiceTest {
                                 && !values.containsKey("passwordHash")
                                 && !values.containsKey("initialPassword"))
         );
+    }
+
+    @Test
+    void creationSucceedsWhenWelcomeEmailPreparationFailsAndNeverExposesThePassword() {
+        when(passwordEncoder.encode("temporary-passphrase")).thenReturn("bcrypt-hash");
+        when(employeeAccountRepository.save(any(EmployeeAccount.class)))
+                .thenAnswer(invocation -> {
+                    EmployeeAccount account = invocation.getArgument(0);
+                    account.setId(EMPLOYEE_ID);
+                    return account;
+                });
+        org.mockito.Mockito.doThrow(new IllegalStateException("mail unavailable"))
+                .when(welcomeEmailService).prepare(any(), eq("temporary-passphrase"));
+
+        var response = service.create(createRequest(), ADMIN_ID);
+
+        assertThat(response.id()).isEqualTo(EMPLOYEE_ID);
+        assertThat(response.toString()).doesNotContain("temporary-passphrase");
+        assertThat(response.toString()).doesNotContain("bcrypt-hash");
+    }
+
+    @Test
+    void preparesPasswordFreeWelcomeEmailAfterSavingTheEmployee() {
+        when(passwordEncoder.encode("temporary-passphrase")).thenReturn("bcrypt-hash");
+        when(employeeAccountRepository.save(any(EmployeeAccount.class)))
+                .thenAnswer(invocation -> {
+                    EmployeeAccount account = invocation.getArgument(0);
+                    account.setId(EMPLOYEE_ID);
+                    return account;
+                });
+
+        var response = service.create(createRequest(), ADMIN_ID);
+
+        verify(welcomeEmailService).prepare(any(EmployeeAccount.class), eq("temporary-passphrase"));
+        assertThat(response.toString()).doesNotContain("temporary-passphrase");
     }
 
     @Test

@@ -71,6 +71,7 @@ Copy `.env.example` values into your shell. Never commit real values.
 | `AMS_EMAIL_DAILY_LIMIT` | `90` | Daily email cap |
 | `AMS_MAIL_HOST` / `AMS_MAIL_PORT` / `AMS_MAIL_USERNAME` | `smtp.resend.com` / `587` / `resend` | Resend SMTP |
 | `AMS_FRONTEND_BASE_URL` | `http://localhost:5173` | Link target in emails |
+| `AMS_EMAIL_TRANSIENT_BODY_TTL_MINUTES` | `15` | In-memory TTL for welcome email bodies with a temporary password (must cover 5 dispatcher retries) |
 | `VITE_API_BASE_URL` | `/api/v1` | Frontend API base URL |
 
 Profiles: `application-dev.yml` (local HTTP) and `application-prod.yml` (HTTPS, `Secure` cookie).

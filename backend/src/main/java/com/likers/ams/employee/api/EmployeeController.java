@@ -2,6 +2,8 @@ package com.likers.ams.employee.api;
 
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.employee.EmployeeManagementService;
+import com.likers.ams.notification.WelcomeEmailService;
+import com.likers.ams.notification.api.WelcomeEmailStatusResponse;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,9 +44,14 @@ public class EmployeeController {
     );
 
     private final EmployeeManagementService employeeManagementService;
+    private final WelcomeEmailService welcomeEmailService;
 
-    public EmployeeController(EmployeeManagementService employeeManagementService) {
+    public EmployeeController(
+            EmployeeManagementService employeeManagementService,
+            WelcomeEmailService welcomeEmailService
+    ) {
         this.employeeManagementService = employeeManagementService;
+        this.welcomeEmailService = welcomeEmailService;
     }
 
     @GetMapping
@@ -80,6 +87,12 @@ public class EmployeeController {
     ) {
         EmployeeResponse created = employeeManagementService.create(request, actor.getEmployeeId());
         return ResponseEntity.created(URI.create("/api/v1/employees/" + created.id())).body(created);
+    }
+
+    @GetMapping("/{employeeId}/welcome-email-status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public WelcomeEmailStatusResponse welcomeEmailStatus(@PathVariable Long employeeId) {
+        return welcomeEmailService.statusFor(employeeId);
     }
 
     @PutMapping("/{employeeId}")

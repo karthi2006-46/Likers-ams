@@ -61,6 +61,16 @@ export async function createEmployee(request: EmployeeCreateRequest): Promise<Em
   return data
 }
 
+export interface WelcomeEmailStatus {
+  status: string
+  message: string | null
+}
+
+export async function getWelcomeEmailStatus(employeeId: number): Promise<WelcomeEmailStatus> {
+  const { data } = await apiClient.get<WelcomeEmailStatus>(`/employees/${employeeId}/welcome-email-status`)
+  return data
+}
+
 export async function updateEmployee(
   employeeId: number,
   request: EmployeeProfileRequest,
