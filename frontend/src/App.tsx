@@ -8,6 +8,7 @@ import {
   logout,
   type AuthenticatedUser,
 } from './api/auth'
+import { clearWorkReportDrafts } from './api/workReports'
 import { ApplicationLayout } from './components/layout/ApplicationLayout'
 import { PageLoading } from './components/ui/States'
 import { ToastProvider } from './components/ui/Toast'
@@ -87,6 +88,7 @@ function App() {
         if (active) setUser(authenticatedUser)
       })
       .catch((error: unknown) => {
+        if (isUnauthorized(error)) clearWorkReportDrafts()
         if (active && !isUnauthorized(error)) {
           setErrorMessage('Unable to verify your session. Check your connection and try again.')
         }
@@ -125,6 +127,7 @@ function App() {
       setNotice('Password changed. Sign in with your new password.')
     } catch (error) {
       if (isSessionExpired(error)) {
+        clearWorkReportDrafts()
         setUser(null)
         setNotice('Your session expired. Sign in again.')
       } else {
@@ -136,6 +139,7 @@ function App() {
   }
 
   async function signOut() {
+    clearWorkReportDrafts()
     setSigningOut(true)
     setErrorMessage(null)
     try {
@@ -144,6 +148,7 @@ function App() {
       setNotice('You have signed out.')
     } catch (error) {
       if (isSessionExpired(error)) {
+        clearWorkReportDrafts()
         setUser(null)
         setNotice('Your session expired. Sign in again.')
       } else {
@@ -258,7 +263,7 @@ function App() {
                 <Navigate replace to="/" />
               ) : (
                 <Suspense fallback={<PageLoading label="Loading your work report…" />}>
-                  <WorkReport />
+                  <WorkReport loginId={user.loginId} />
                 </Suspense>
               )
             }

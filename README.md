@@ -59,6 +59,7 @@ Copy `.env.example` values into your shell. Never commit real values.
 | `AMS_SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
 | `AMS_SESSION_COOKIE_SAME_SITE` | `lax` | Cookie SameSite |
 | `AMS_COMPANY_TIME_ZONE` | `Asia/Kolkata` | Company IANA timezone (validated at startup) |
+| `AMS_COMPANY_NAME` | empty | Company display name used in work report email headers |
 | `AMS_AUTH_MAX_FAILED_ATTEMPTS` | `5` | Failed logins before lockout |
 | `AMS_AUTH_LOCKOUT_DURATION` | `15m` | Lockout duration |
 | `AMS_PASSWORD_MIN_LENGTH` | `12` | Minimum password length |
@@ -72,6 +73,9 @@ Copy `.env.example` values into your shell. Never commit real values.
 | `AMS_MAIL_HOST` / `AMS_MAIL_PORT` / `AMS_MAIL_USERNAME` | `smtp.resend.com` / `587` / `resend` | Resend SMTP |
 | `AMS_FRONTEND_BASE_URL` | `http://localhost:5173` | Link target in emails |
 | `AMS_EMAIL_TRANSIENT_BODY_TTL_MINUTES` | `15` | In-memory TTL for welcome email bodies with a temporary password (must cover 5 dispatcher retries) |
+| `AMS_WORK_REPORT_TO` | empty | Company mailbox for email-only employee daily work reports |
+| `AMS_WORK_REPORT_MAX_AGE_DAYS` | `7` | Maximum age of a work report date |
+| `AMS_WORK_REPORT_DOUBLE_SEND_GUARD_SECONDS` | `5` | In-memory double-click guard window per employee and date |
 | `VITE_API_BASE_URL` | `/api/v1` | Frontend API base URL |
 
 Profiles: `application-dev.yml` (local HTTP) and `application-prod.yml` (HTTPS, `Secure` cookie).

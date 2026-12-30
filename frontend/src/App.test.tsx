@@ -13,6 +13,7 @@ import {
   listAdminCorrections,
 } from './api/attendance'
 import { changePassword, currentUser, getCsrfToken, login, logout } from './api/auth'
+import { clearWorkReportDrafts, getTrackedTasks, workReportDraftKey } from './api/workReports'
 import { listEmployees } from './api/employees'
 import { listHolidays } from './api/holidays'
 import {
@@ -60,6 +61,17 @@ vi.mock('./api/employees', () => ({
   listEmployees: vi.fn(),
   setEmployeeActive: vi.fn(),
   updateEmployee: vi.fn(),
+}))
+
+vi.mock('./api/workReports', () => ({
+  clearWorkReportDrafts: vi.fn(() => {
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith('ams:work-report-draft:'))
+      .forEach((key) => sessionStorage.removeItem(key))
+  }),
+  getTrackedTasks: vi.fn(),
+  sendEmployeeWorkReport: vi.fn(),
+  workReportDraftKey: (loginId: string) => `ams:work-report-draft:${loginId}`,
 }))
 
 vi.mock('./api/schedules', () => ({
@@ -345,6 +357,36 @@ describe('authentication flow', () => {
     expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
     expect(listMyCompletedTasks).not.toHaveBeenCalled()
     expect(screen.queryByText('No completed tasks in this period')).not.toBeInTheDocument()
+  })
+
+  it('does not let an Admin open the employee Work report route', async () => {
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'admin-1',
+      role: 'ADMIN',
+      mustChangePassword: false,
+    })
+    renderApp('/work-report')
+
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
+    expect(getTrackedTasks).not.toHaveBeenCalled()
+  })
+
+  it('clears the work report draft on sign out', async () => {
+    const user = userEvent.setup()
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'employee-1',
+      role: 'EMPLOYEE',
+      mustChangePassword: false,
+    })
+    vi.mocked(logout).mockResolvedValue(undefined)
+    sessionStorage.setItem(workReportDraftKey('employee-1'), '{"summary":"draft"}')
+    renderApp()
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign out' }))
+
+    expect(clearWorkReportDrafts).toHaveBeenCalled()
+    expect(sessionStorage.getItem(workReportDraftKey('employee-1'))).toBeNull()
   })
 
   it('offers schedule and holiday management to Admin users', async () => {

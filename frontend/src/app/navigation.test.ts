@@ -22,4 +22,9 @@ describe('navigation after the removal request', () => {
     expect(paths('EMPLOYEE')).toContain('/my-tasks/completed')
     expect(paths('ADMIN')).not.toContain('/my-tasks/completed')
   })
+
+  it('exposes the employee Work report sidebar item only to employees', () => {
+    expect(paths('EMPLOYEE')).toContain('/work-report')
+    expect(paths('ADMIN')).not.toContain('/work-report')
+  })
 })

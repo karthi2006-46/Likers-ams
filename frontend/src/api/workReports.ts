@@ -83,3 +83,64 @@ export async function adminEditWorkReport(
   })
   return data
 }
+
+const DRAFT_PREFIX = 'ams:work-report-draft:'
+
+export interface TrackedTask {
+  title: string
+  project: string | null
+  priority: string | null
+  systemStatus: string | null
+  assignmentId: number | null
+  minutes: number
+}
+
+export interface TrackedTasksResponse {
+  today: string
+  reportDate: string
+  tasks: TrackedTask[]
+}
+
+export type WorkReportItemStatus = 'COMPLETED' | 'IN_PROGRESS' | 'NOT_STARTED' | 'BLOCKED'
+
+export interface WorkReportSendItem {
+  title: string
+  project?: string | null
+  priority?: string | null
+  minutes: number
+  note?: string | null
+  status: WorkReportItemStatus
+}
+
+export interface WorkReportSendRequest {
+  reportDate?: string
+  summary: string
+  tomorrowPlan?: string
+  items?: WorkReportSendItem[]
+}
+
+export async function getTrackedTasks(reportDate?: string): Promise<TrackedTasksResponse> {
+  const { data } = await apiClient.get<TrackedTasksResponse>(
+    '/employee/work-reports/tracked-tasks',
+    { params: reportDate ? { reportDate } : {} },
+  )
+  return data
+}
+
+export async function sendEmployeeWorkReport(request: WorkReportSendRequest): Promise<void> {
+  await apiClient.post('/employee/work-reports/send', request)
+}
+
+export function workReportDraftKey(loginId: string): string {
+  return `${DRAFT_PREFIX}${loginId}`
+}
+
+export function clearWorkReportDrafts(): void {
+  try {
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith(DRAFT_PREFIX))
+      .forEach((key) => sessionStorage.removeItem(key))
+  } catch {
+    // sessionStorage may be unavailable; the draft is then memory-only.
+  }
+}

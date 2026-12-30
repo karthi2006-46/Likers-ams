@@ -33,6 +33,14 @@ public class SmtpEmailSender implements EmailSender {
             helper.setFrom(from);
             helper.setTo(message.to());
             helper.setSubject(message.subject());
+            if (message.replyTo() != null && !message.replyTo().isBlank()) {
+                helper.setReplyTo(message.replyTo());
+            }
+            if (message.headers() != null) {
+                for (var entry : message.headers().entrySet()) {
+                    mime.addHeader(entry.getKey(), entry.getValue());
+                }
+            }
             helper.setText(message.textBody(), message.htmlBody());
             mailSender.send(mime);
         } catch (jakarta.mail.MessagingException exception) {
