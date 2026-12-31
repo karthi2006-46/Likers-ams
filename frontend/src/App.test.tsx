@@ -70,6 +70,8 @@ vi.mock('./api/workReports', () => ({
       .forEach((key) => sessionStorage.removeItem(key))
   }),
   getTrackedTasks: vi.fn(),
+  getWorkReportHistory: vi.fn(),
+  getWorkReportHistoryDetail: vi.fn(),
   sendEmployeeWorkReport: vi.fn(),
   workReportDraftKey: (loginId: string) => `ams:work-report-draft:${loginId}`,
 }))

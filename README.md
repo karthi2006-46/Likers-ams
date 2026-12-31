@@ -76,6 +76,7 @@ Copy `.env.example` values into your shell. Never commit real values.
 | `AMS_WORK_REPORT_TO` | empty | Company mailbox for email-only employee daily work reports |
 | `AMS_WORK_REPORT_MAX_AGE_DAYS` | `7` | Maximum age of a work report date |
 | `AMS_WORK_REPORT_DOUBLE_SEND_GUARD_SECONDS` | `5` | In-memory double-click guard window per employee and date |
+| `AMS_WORK_REPORT_HISTORY_RETENTION_DAYS` | empty | Retention of stored work report copies (empty/0 = keep forever; no deletion job yet) |
 | `VITE_API_BASE_URL` | `/api/v1` | Frontend API base URL |
 
 Profiles: `application-dev.yml` (local HTTP) and `application-prod.yml` (HTTPS, `Secure` cookie).

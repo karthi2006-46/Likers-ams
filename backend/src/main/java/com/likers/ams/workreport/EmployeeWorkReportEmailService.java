@@ -13,6 +13,7 @@ import com.likers.ams.report.ReportTextSanitizer;
 import com.likers.ams.task.TaskTimerRepository;
 import com.likers.ams.workreport.api.EmployeeWorkReportSendRequest;
 import com.likers.ams.workreport.api.TrackedTasksResponse;
+import com.likers.ams.workreport.api.WorkReportSendResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,37 +26,44 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.likers.ams.report.AttendanceReportPeriod.DAILY;
 
 /**
- * Email-only employee daily work report. Deliberately NOT transactional and NOT
- * backed by NotificationService, notification or notification_delivery writes:
- * report content is never persisted or logged. Sends synchronously through the
- * existing EmailSender, respecting the daily quota with an in-memory counter
- * for direct sends added to the dispatcher's SENT count.
+ * Email-only employee daily work report. Sends synchronously through the
+ * existing EmailSender, then stores a copy in work_report_history only after the
+ * provider accepted the email. Never calls NotificationService or writes to
+ * notification tables. Quota counts today's SENT deliveries plus today's stored
+ * history rows (company timezone), so a restart does not reset the limit.
+ * A one-time client token prevents duplicate emails when retrying a send whose
+ * history save failed. Report content is never logged.
  */
 @Service
 public class EmployeeWorkReportEmailService {
     public static final String REPORT_HEADER = "X-AMS-Report";
+    public static final String HISTORY_SAVE_WARNING =
+            "Report sent, but a copy could not be saved to your history.";
+
     private static final Logger log = LoggerFactory.getLogger(EmployeeWorkReportEmailService.class);
     private static final int MAX_LOG_FRAMES = 5;
     private static final int MAX_SUMMARY_LENGTH = 2000;
     private static final int MAX_TOMORROW_PLAN_LENGTH = 2000;
     private static final int MAX_ITEMS = 50;
     private static final int MAX_MINUTES = 1440;
+    private static final Duration SENT_TOKEN_TTL = Duration.ofMinutes(10);
 
     private final EmailSender emailSender;
     private final EmailTemplates emailTemplates;
     private final EmployeeAccountRepository employeeAccountRepository;
     private final TaskTimerRepository taskTimerRepository;
     private final NotificationDeliveryRepository deliveryRepository;
+    private final WorkReportHistoryRepository historyRepository;
     private final WorkReportAttendanceReader attendanceReader;
     private final CompanyPeriodResolver companyPeriodResolver;
     private final Clock clock;
@@ -66,8 +74,8 @@ public class EmployeeWorkReportEmailService {
     private final int maxAgeDays;
     private final long doubleSendGuardSeconds;
 
-    private final Map<LocalDate, AtomicInteger> sentReportsByDay = new ConcurrentHashMap<>();
     private final Map<String, Instant> inFlight = new ConcurrentHashMap<>();
+    private final Map<String, SentReceipt> sentTokens = new ConcurrentHashMap<>();
 
     public EmployeeWorkReportEmailService(
             EmailSender emailSender,
@@ -75,6 +83,7 @@ public class EmployeeWorkReportEmailService {
             EmployeeAccountRepository employeeAccountRepository,
             TaskTimerRepository taskTimerRepository,
             NotificationDeliveryRepository deliveryRepository,
+            WorkReportHistoryRepository historyRepository,
             WorkReportAttendanceReader attendanceReader,
             CompanyPeriodResolver companyPeriodResolver,
             Clock clock,
@@ -90,6 +99,7 @@ public class EmployeeWorkReportEmailService {
         this.employeeAccountRepository = employeeAccountRepository;
         this.taskTimerRepository = taskTimerRepository;
         this.deliveryRepository = deliveryRepository;
+        this.historyRepository = historyRepository;
         this.attendanceReader = attendanceReader;
         this.companyPeriodResolver = companyPeriodResolver;
         this.clock = clock;
@@ -109,11 +119,12 @@ public class EmployeeWorkReportEmailService {
         return new TrackedTasksResponse(today, date, trackedTasks(employeeId, date, clock.instant()));
     }
 
-    /** Sends one work report email synchronously without writing anything to any repository. */
-    public void send(Long employeeId, EmployeeWorkReportSendRequest request) {
+    /** Sends the report email synchronously, then stores a history copy after success. */
+    public WorkReportSendResponse send(Long employeeId, EmployeeWorkReportSendRequest request) {
         LocalDate today = companyPeriodResolver.resolve(DAILY, null).from();
         LocalDate date = request.reportDate() == null ? today : request.reportDate();
         validateDate(date, today);
+        String clientToken = validateClientToken(request.clientToken());
         String summary = validateSummary(request.summary());
         String tomorrowPlan = validateTomorrowPlan(request.tomorrowPlan());
         List<ValidatedItem> items = validateItems(request.items());
@@ -124,6 +135,18 @@ public class EmployeeWorkReportEmailService {
         if (recipient == null || recipient.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Work report mailbox is not configured");
+        }
+
+        String tokenKey = employeeId + ":" + clientToken;
+        SentReceipt priorReceipt = sentTokens.get(tokenKey);
+        if (priorReceipt != null) {
+            if (clock.instant().isBefore(priorReceipt.expiresAt())) {
+                // Already emailed with this one-time token: never email twice.
+                boolean saved = saveHistory(employeeId, priorReceipt);
+                return saved ? WorkReportSendResponse.sent()
+                        : WorkReportSendResponse.sentWithWarning(HISTORY_SAVE_WARNING);
+            }
+            sentTokens.remove(tokenKey, priorReceipt);
         }
 
         checkQuota(today);
@@ -142,8 +165,7 @@ public class EmployeeWorkReportEmailService {
             throw new WorkReportValidationException("Employee code contains invalid characters.");
         }
         List<TaskTimerRepository.DailyTaskTimerRow> timerRows = dailyTimerRows(employeeId, date, now);
-        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, java.time.ZoneOffset.UTC);
-        Map<String, Integer> tracked = trackedMinutesFrom(timerRows, nowUtc);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         Map<String, String> systemStatusByTitle = new LinkedHashMap<>();
         for (TaskTimerRepository.DailyTaskTimerRow row : timerRows) {
             if (row.getTitle() != null && row.getAssignmentStatus() != null) {
@@ -152,19 +174,38 @@ public class EmployeeWorkReportEmailService {
         }
         WorkReportAttendanceReader.AttendanceData attendance = attendanceReader.read(employeeId, date, now);
         List<EmailTemplates.WorkReportItemLine> emailItems = new ArrayList<>();
+        List<Map<String, Object>> itemSnapshots = new ArrayList<>();
         long totalMinutes = 0;
         for (ValidatedItem item : items) {
+            String systemStatus = systemStatusByTitle.get(item.title());
             emailItems.add(new EmailTemplates.WorkReportItemLine(
-                    item.title(),
-                    item.project(),
-                    item.priority(),
+                    item.title(), item.project(), item.priority(),
                     ReportTextSanitizer.duration(item.minutes() * 60L),
-                    item.status(),
-                    systemStatusByTitle.get(item.title()),
-                    item.note()
+                    item.status(), systemStatus, item.note()
             ));
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("title", item.title());
+            snapshot.put("project", item.project());
+            snapshot.put("priority", item.priority());
+            snapshot.put("minutes", item.minutes());
+            snapshot.put("note", item.note());
+            snapshot.put("status", item.status());
+            snapshot.put("systemStatus", systemStatus);
+            itemSnapshots.add(snapshot);
             totalMinutes += item.minutes();
         }
+        Map<String, Object> attendanceSnapshot = new LinkedHashMap<>();
+        attendanceSnapshot.put("recorded", attendance.recorded());
+        attendanceSnapshot.put("scheduleLabel", attendance.scheduleLabel());
+        attendanceSnapshot.put("firstSignIn", attendance.firstSignIn());
+        attendanceSnapshot.put("lastSignOut", attendance.lastSignOut());
+        attendanceSnapshot.put("sessions", attendance.sessions());
+        attendanceSnapshot.put("loginTime", attendance.loginTime());
+        attendanceSnapshot.put("breakTime", attendance.breakTime());
+        attendanceSnapshot.put("netWorkTime", attendance.netWorkTime());
+        attendanceSnapshot.put("lateBy", attendance.lateBy());
+        attendanceSnapshot.put("overtime", attendance.overtime());
+
         EmailMessage message = emailTemplates.workReportEmail(new EmailTemplates.WorkReportEmailData(
                 companyName,
                 recipient,
@@ -197,8 +238,6 @@ public class EmployeeWorkReportEmailService {
         inFlight.put(guardKey, now.plusSeconds(doubleSendGuardSeconds));
         try {
             emailSender.send(message);
-            sentReportsByDay.computeIfAbsent(today, ignored -> new AtomicInteger()).incrementAndGet();
-            log.info("Work report email employeeId={} reportDate={} outcome=SENT", employeeId, date);
         } catch (RuntimeException exception) {
             inFlight.remove(guardKey);
             // Never log the exception message, the report text or any content.
@@ -207,6 +246,42 @@ public class EmployeeWorkReportEmailService {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "Work report could not be sent. Please retry.");
         }
+        LocalDateTime sentAtUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        SentReceipt receipt = new SentReceipt(date, summary, itemSnapshots, tomorrowPlan,
+                attendanceSnapshot, sentAtUtc, now.plus(SENT_TOKEN_TTL));
+        sentTokens.put(tokenKey, receipt);
+        boolean saved = saveHistory(employeeId, receipt);
+        return saved ? WorkReportSendResponse.sent()
+                : WorkReportSendResponse.sentWithWarning(HISTORY_SAVE_WARNING);
+    }
+
+    private boolean saveHistory(Long employeeId, SentReceipt receipt) {
+        WorkReportHistory history = new WorkReportHistory();
+        history.setEmployeeId(employeeId);
+        history.setReportDate(receipt.reportDate());
+        history.setSummary(receipt.summary());
+        history.setItemsJson(receipt.itemsJson());
+        history.setTomorrowPlan(receipt.tomorrowPlan());
+        history.setAttendanceJson(receipt.attendanceJson());
+        history.setSentAtUtc(receipt.sentAtUtc());
+        history.setCreatedAtUtc(receipt.sentAtUtc());
+        try {
+            historyRepository.save(history);
+            log.info("Work report email employeeId={} reportDate={} outcome=SENT",
+                    employeeId, receipt.reportDate());
+            return true;
+        } catch (RuntimeException exception) {
+            log.warn("Work report history employeeId={} reportDate={} outcome=SAVE_FAILED {} at {}",
+                    employeeId, receipt.reportDate(), exception.getClass().getName(), topFrames(exception));
+            return false;
+        }
+    }
+
+    private String validateClientToken(String clientToken) {
+        if (clientToken == null || clientToken.isBlank() || clientToken.length() > 100) {
+            throw new WorkReportValidationException("A valid one-time send token is required.");
+        }
+        return clientToken;
     }
 
     private void validateDate(LocalDate date, LocalDate today) {
@@ -321,13 +396,13 @@ public class EmployeeWorkReportEmailService {
     }
 
     private void checkQuota(LocalDate today) {
-        LocalDateTime start = today.atStartOfDay();
-        LocalDateTime end = today.plusDays(1).atStartOfDay();
+        CompanyPeriodResolver.ReportPeriodRange range = companyPeriodResolver.resolve(DAILY, today);
         long sentByDispatcher = deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
-                NotificationChannel.EMAIL, NotificationDeliveryStatus.SENT, start, end);
-        AtomicInteger counter = sentReportsByDay.get(today);
-        long sentReports = counter == null ? 0 : counter.get();
-        if (sentByDispatcher + sentReports >= dailyLimit) {
+                NotificationChannel.EMAIL, NotificationDeliveryStatus.SENT,
+                range.fromUtcInclusive(), range.toUtcExclusive());
+        long storedReports = historyRepository.countBySentAtUtcBetween(
+                range.fromUtcInclusive(), range.toUtcExclusive());
+        if (sentByDispatcher + storedReports >= dailyLimit) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "Daily email limit reached. Please try again tomorrow.");
         }
@@ -341,23 +416,8 @@ public class EmployeeWorkReportEmailService {
                 employeeId, range.fromUtcInclusive(), range.toUtcExclusive());
     }
 
-    private Map<String, Integer> trackedMinutesFrom(
-            List<TaskTimerRepository.DailyTaskTimerRow> rows, LocalDateTime nowUtc
-    ) {
-        Map<String, Integer> totals = new LinkedHashMap<>();
-        for (TaskTimerRepository.DailyTaskTimerRow row : rows) {
-            String title = row.getTitle() == null ? "Untitled task" : row.getTitle();
-            LocalDateTime end = row.getEndedAtUtc() == null ? nowUtc : row.getEndedAtUtc();
-            long seconds = Duration.between(row.getStartedAtUtc(), end).toSeconds();
-            if (seconds > 0) {
-                totals.merge(title, (int) Math.round(seconds / 60.0), Integer::sum);
-            }
-        }
-        return totals;
-    }
-
     private List<TrackedTasksResponse.TrackedTask> trackedTasks(Long employeeId, LocalDate date, Instant now) {
-        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, java.time.ZoneOffset.UTC);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         Map<Long, TrackedTasksResponse.TrackedTask> byAssignment = new LinkedHashMap<>();
         for (TaskTimerRepository.DailyTaskTimerRow row : dailyTimerRows(employeeId, date, now)) {
             String title = row.getTitle() == null ? "Untitled task" : row.getTitle();
@@ -401,6 +461,17 @@ public class EmployeeWorkReportEmailService {
     private record ValidatedItem(
             String title, String project, String priority, int minutes,
             String note, String status
+    ) {
+    }
+
+    private record SentReceipt(
+            LocalDate reportDate,
+            String summary,
+            List<Map<String, Object>> itemsJson,
+            String tomorrowPlan,
+            Map<String, Object> attendanceJson,
+            LocalDateTime sentAtUtc,
+            Instant expiresAt
     ) {
     }
 }

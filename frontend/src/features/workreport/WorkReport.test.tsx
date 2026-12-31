@@ -13,6 +13,8 @@ import WorkReportScreen from './WorkReport'
 vi.mock('../../api/workReports', () => ({
   clearWorkReportDrafts: vi.fn(),
   getTrackedTasks: vi.fn(),
+  getWorkReportHistory: vi.fn(),
+  getWorkReportHistoryDetail: vi.fn(),
   sendEmployeeWorkReport: vi.fn(),
   workReportDraftKey: (loginId: string) => `ams:work-report-draft:${loginId}`,
 }))
@@ -48,7 +50,7 @@ describe('email-only employee work report', () => {
 
   beforeEach(() => {
     vi.mocked(getTrackedTasks).mockResolvedValue(trackedResponse)
-    vi.mocked(sendEmployeeWorkReport).mockResolvedValue(undefined)
+    vi.mocked(sendEmployeeWorkReport).mockResolvedValue({ status: 'SENT', warning: null })
   })
 
   it('prefills tracked tasks with read-only system status, requires radio status, keeps draft on failure and clears after success', async () => {
@@ -82,6 +84,7 @@ describe('email-only employee work report', () => {
     expect(sessionStorage.getItem(workReportDraftKey('employee-1'))).toBeNull()
     expect(vi.mocked(sendEmployeeWorkReport)).toHaveBeenLastCalledWith({
       reportDate: '2026-12-29',
+      clientToken: expect.any(String),
       summary: 'Finished the checklist',
       tomorrowPlan: 'Review sign-off',
       items: [{

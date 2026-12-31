@@ -1,5 +1,6 @@
 package com.likers.ams.workreport.api;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -8,6 +9,7 @@ import java.util.List;
 /** Email-only daily work report request; identity always comes from the principal. */
 public record EmployeeWorkReportSendRequest(
         LocalDate reportDate,
+        @NotBlank @Size(max = 100) String clientToken,
         @Size(max = 2000) String summary,
         @Size(max = 2000) String tomorrowPlan,
         List<Item> items

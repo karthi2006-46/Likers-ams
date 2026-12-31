@@ -15,6 +15,14 @@ import { ConfirmationDialog } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { ErrorState, PageLoading } from '../../components/ui/States'
 import { responseMessage } from '../../lib/errors'
+import WorkReportHistory from './WorkReportHistory'
+
+function newClientToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `wr-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
 
 interface DraftItem {
   title: string
@@ -85,12 +93,14 @@ function readDraft(key: string): Draft {
   }
 }
 
-export default function WorkReport({ loginId = 'employee' }: { loginId?: string }) {
+function NewWorkReportForm({ loginId }: { loginId: string }) {
   const draftKey = workReportDraftKey(loginId)
   const [draft, setDraft] = useState<Draft>(() => readDraft(draftKey))
+  const [clientToken, setClientToken] = useState(() => newClientToken())
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [sentNotice, setSentNotice] = useState(false)
+  const [sendWarning, setSendWarning] = useState<string | null>(null)
   const prefilledFor = useRef<string | null>(null)
 
   const tracked = useQuery({
@@ -137,6 +147,7 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
     mutationFn: () =>
       sendEmployeeWorkReport({
         reportDate: draft.reportDate || tracked.data?.reportDate || undefined,
+        clientToken,
         summary: draft.summary,
         tomorrowPlan: draft.tomorrowPlan,
         items: draft.items
@@ -150,17 +161,19 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
             status: item.status as WorkReportItemStatus,
           })),
       }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       try {
         sessionStorage.removeItem(draftKey)
       } catch {
         // Nothing to clear when storage is unavailable.
       }
       setDraft(emptyDraft(tracked.data?.today ?? ''))
+      setClientToken(newClientToken())
       prefilledFor.current = null
       setConfirmOpen(false)
       setSendError(null)
       setSentNotice(true)
+      setSendWarning(result.warning)
     },
     onError: (error: unknown) => {
       setConfirmOpen(false)
@@ -205,11 +218,6 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Work report"
-        description="Send your daily summary to the company mailbox. Nothing is saved in the app."
-      />
-
       {sentNotice && (
         <div
           className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
@@ -217,6 +225,12 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
         >
           <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
           Report sent to the company mailbox
+        </div>
+      )}
+
+      {sendWarning && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
+          {sendWarning}
         </div>
       )}
 
@@ -238,6 +252,7 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
               event.preventDefault()
               setSendError(null)
               setSentNotice(false)
+              setSendWarning(null)
               setConfirmOpen(true)
             }}
           >
@@ -392,7 +407,7 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
 
       <ConfirmationDialog
         confirmLabel="Send report"
-        description="The report is emailed to the company mailbox and is not stored in the app."
+        description="The report is emailed to the company mailbox and a copy is saved to your history."
         isLoading={send.isPending}
         onClose={() => setConfirmOpen(false)}
         onConfirm={() => send.mutate()}
@@ -405,6 +420,48 @@ export default function WorkReport({ loginId = 'employee' }: { loginId?: string 
           You can resend the same day if needed.
         </p>
       </ConfirmationDialog>
+    </div>
+  )
+}
+
+export default function WorkReport({ loginId = 'employee' }: { loginId?: string }) {
+  const [tab, setTab] = useState<'new' | 'history'>('new')
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Work report"
+        description="Send your daily work report and review copies of reports you have sent."
+      />
+      <div aria-label="Work report sections" className="flex gap-2 border-b border-slate-200 pb-2" role="tablist">
+        <button
+          aria-selected={tab === 'new'}
+          className={`min-h-9 rounded-lg px-4 text-sm font-semibold transition ${
+            tab === 'new'
+              ? 'bg-brand-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+          onClick={() => setTab('new')}
+          role="tab"
+          type="button"
+        >
+          New report
+        </button>
+        <button
+          aria-selected={tab === 'history'}
+          className={`min-h-9 rounded-lg px-4 text-sm font-semibold transition ${
+            tab === 'history'
+              ? 'bg-brand-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+          onClick={() => setTab('history')}
+          role="tab"
+          type="button"
+        >
+          History
+        </button>
+      </div>
+      {tab === 'new' ? <NewWorkReportForm loginId={loginId} /> : <WorkReportHistory />}
     </div>
   )
 }

@@ -19,6 +19,7 @@ import com.likers.ams.task.TaskPriority;
 import com.likers.ams.task.TaskTimerRepository;
 import com.likers.ams.workreport.api.EmployeeWorkReportSendRequest;
 import com.likers.ams.workreport.api.TrackedTasksResponse;
+import com.likers.ams.workreport.api.WorkReportSendResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -47,24 +50,27 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Mock-only tests for the email-only work report (no SMTP, no database). */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class EmployeeWorkReportEmailServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-29T04:00:00Z"); // 09:30 IST
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 29);
     private static final Long EMPLOYEE_ID = 42L;
+    private static final String TOKEN = "client-token-1";
     private static final String SECRET_SUMMARY = "CONFIDENTIAL-SUMMARY-DO-NOT-LOG";
 
     @Mock private EmailSender emailSender;
     @Mock private EmployeeAccountRepository employeeAccountRepository;
     @Mock private TaskTimerRepository taskTimerRepository;
     @Mock private NotificationDeliveryRepository deliveryRepository;
+    @Mock private WorkReportHistoryRepository historyRepository;
     @Mock private WorkReportAttendanceReader attendanceReader;
 
-    private EmailTemplates templates;
     private EmployeeWorkReportEmailService service;
     private ListAppender<ILoggingEvent> logAppender;
 
@@ -82,35 +88,16 @@ class EmployeeWorkReportEmailServiceTest {
     }
 
     @Test
-    void buildsV2EmailWithHeadersEscapedHtmlMachineBlockAndNoRepositoryWrites() {
-        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee()));
-        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
-                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
-                .thenReturn(0L);
-        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any()))
-                .thenReturn(List.of(row("Fix <login> & bug", "Platform", TaskPriority.HIGH,
-                        TaskAssignmentStatus.IN_PROGRESS, 11L,
-                        TODAY.atTime(9, 0), TODAY.atTime(10, 30))));
-        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
-                .thenReturn(new WorkReportAttendanceReader.AttendanceData(
-                        true, "General Shift (09:00 - 18:00)", "09:02", "18:15", List.of(),
-                        "9h 13m", "1h 00m", "8h 13m", "0h 02m", "0h 13m"));
-        when(attendanceReader.sentTime(NOW)).thenReturn("29 Dec 2026, 09:30 Asia/Kolkata");
+    void sendsV2EmailThenSavesHistoryOnlyAfterProviderAcceptance() {
+        stubSuccessfulSend();
 
-        EmployeeWorkReportSendRequest request = new EmployeeWorkReportSendRequest(
-                TODAY,
-                "Shipped <script>alert('x')</script> | work\n" + SECRET_SUMMARY,
-                "Plan & <review> tomorrow",
-                List.of(new EmployeeWorkReportSendRequest.Item(
-                        "Fix <login> & bug", "Core", "HIGH", 45,
-                        "note with \"quotes\" and <tags>", "COMPLETED"))
-        );
+        WorkReportSendResponse response = service.send(EMPLOYEE_ID, validRequest());
 
-        service.send(EMPLOYEE_ID, request);
-
-        ArgumentCaptor<EmailMessage> captor = ArgumentCaptor.forClass(EmailMessage.class);
-        verify(emailSender).send(captor.capture());
-        EmailMessage message = captor.getValue();
+        assertThat(response.status()).isEqualTo("SENT");
+        assertThat(response.warning()).isNull();
+        ArgumentCaptor<EmailMessage> messageCaptor = ArgumentCaptor.forClass(EmailMessage.class);
+        verify(emailSender).send(messageCaptor.capture());
+        EmailMessage message = messageCaptor.getValue();
         assertThat(message.to()).isEqualTo("reports@example.test");
         assertThat(message.replyTo()).isEqualTo("employee@example.test");
         assertThat(message.subject()).isEqualTo("[AMS-WORK-REPORT] EMP-42 2026-12-29");
@@ -128,17 +115,67 @@ class EmployeeWorkReportEmailServiceTest {
                         "TOMORROW_PLAN:Plan & <review> tomorrow", "END:AMS_WORK_REPORT");
         assertThat(message.htmlBody())
                 .contains("Ada &lt;script&gt; Lovelace", "Fix &lt;login&gt; &amp; bug",
-                        "Shipped &lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;",
+                        "note with &quot;quotes&quot; and &lt;tags&gt;",
                         "Plan &amp; &lt;review&gt; tomorrow", "Completed", "System: IN_PROGRESS",
                         "9h 13m", "0h 45m")
                 .doesNotContain("<script>");
         assertThat(message.toString()).doesNotContain(SECRET_SUMMARY);
+
+        ArgumentCaptor<WorkReportHistory> historyCaptor = ArgumentCaptor.forClass(WorkReportHistory.class);
+        verify(historyRepository).save(historyCaptor.capture());
+        WorkReportHistory saved = historyCaptor.getValue();
+        assertThat(saved.getEmployeeId()).isEqualTo(EMPLOYEE_ID);
+        assertThat(saved.getReportDate()).isEqualTo(TODAY);
+        assertThat(saved.getSummary()).isEqualTo(validRequest().summary());
+        assertThat(saved.getItemsJson()).hasSize(1);
+        assertThat(saved.getItemsJson().getFirst()).containsEntry("status", "COMPLETED");
+        assertThat(saved.getTomorrowPlan()).isEqualTo("Plan & <review> tomorrow");
+        assertThat(saved.getAttendanceJson()).containsEntry("netWorkTime", "8h 13m");
+        assertThat(saved.getSentAtUtc()).isEqualTo(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
         assertThat(String.join("\n", logAppender.list.stream()
                 .map(ILoggingEvent::getFormattedMessage).toList()))
                 .contains("employeeId=42 reportDate=2026-12-29 outcome=SENT")
                 .doesNotContain(SECRET_SUMMARY)
                 .doesNotContain("Plan & <review>");
-        verifyNoRepositoryWrites();
+    }
+
+    @Test
+    void failedSendSavesNothing() {
+        stubQuotaAndReads();
+        doThrow(new IllegalStateException("smtp down " + SECRET_SUMMARY))
+                .when(emailSender).send(any());
+
+        ResponseStatusException error = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.send(EMPLOYEE_ID, validRequest()), ResponseStatusException.class);
+        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+        verify(historyRepository, never()).save(any());
+        assertThat(String.join("\n", logAppender.list.stream()
+                .map(ILoggingEvent::getFormattedMessage).toList()))
+                .doesNotContain(SECRET_SUMMARY)
+                .doesNotContain("smtp down");
+    }
+
+    @Test
+    void failedHistorySaveStillReturnsSuccessWithWarningAndRetryDoesNotResend() {
+        stubSuccessfulSend();
+        doThrow(new IllegalStateException("db down " + SECRET_SUMMARY))
+                .when(historyRepository).save(any());
+
+        WorkReportSendResponse first = service.send(EMPLOYEE_ID, validRequest());
+        assertThat(first.status()).isEqualTo("SENT");
+        assertThat(first.warning()).isEqualTo(EmployeeWorkReportEmailService.HISTORY_SAVE_WARNING);
+        verify(emailSender, times(1)).send(any());
+
+        // Retry with same one-time token: history save succeeds, no second email.
+        doAnswer(invocation -> invocation.getArgument(0)).when(historyRepository).save(any());
+        WorkReportSendResponse retry = service.send(EMPLOYEE_ID, validRequest());
+        assertThat(retry.status()).isEqualTo("SENT");
+        assertThat(retry.warning()).isNull();
+        verify(emailSender, times(1)).send(any());
+        verify(historyRepository, times(2)).save(any());
+        assertThat(String.join("\n", logAppender.list.stream()
+                .map(ILoggingEvent::getFormattedMessage).toList()))
+                .doesNotContain(SECRET_SUMMARY);
     }
 
     @Test
@@ -148,7 +185,7 @@ class EmployeeWorkReportEmailServiceTest {
         assertThat(error.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(error.getReason()).isEqualTo("Email is not enabled");
         verify(emailSender, never()).send(any());
-        verifyNoRepositoryWrites();
+        verify(historyRepository, never()).save(any());
         assertNoContentInLogs();
     }
 
@@ -159,66 +196,37 @@ class EmployeeWorkReportEmailServiceTest {
         assertThat(error.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(error.getReason()).isEqualTo("Work report mailbox is not configured");
         verify(emailSender, never()).send(any());
-        verifyNoRepositoryWrites();
+        verify(historyRepository, never()).save(any());
     }
 
     @Test
-    void respectsQuotaCountingDispatcherSentPlusDirectReports() {
-        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
-                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
-                .thenReturn(1L);
-        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee()));
-        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any())).thenReturn(List.of());
-        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
-                .thenReturn(WorkReportAttendanceReader.AttendanceData.none());
-        when(attendanceReader.sentTime(NOW)).thenReturn("29 Dec 2026, 09:30 Asia/Kolkata");
-
-        EmployeeWorkReportSendRequest request = validRequest();
-        service.send(EMPLOYEE_ID, request);
-        ResponseStatusException error = assertThrowsService(request);
-        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-        assertThat(error.getReason()).contains("Daily email limit");
-        verify(emailSender, org.mockito.Mockito.times(1)).send(any());
-        verifyNoRepositoryWrites();
-        assertNoContentInLogs();
-    }
-
-    @Test
-    void providerFailureReturnsBadGatewayAndWritesNothing() {
+    void quotaCountsStoredHistoryRowsPlusSentDeliveries() {
+        stubQuotaAndReads();
         when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
                 eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
                 .thenReturn(0L);
-        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee()));
-        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any())).thenReturn(List.of());
-        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
-                .thenReturn(WorkReportAttendanceReader.AttendanceData.none());
-        when(attendanceReader.sentTime(NOW)).thenReturn("29 Dec 2026, 09:30 Asia/Kolkata");
-        doThrow(new IllegalStateException("SMTP refused " + SECRET_SUMMARY))
-                .when(emailSender).send(any());
+        when(historyRepository.countBySentAtUtcBetween(any(), any())).thenReturn(2L);
+        doAnswer(invocation -> invocation.getArgument(0)).when(historyRepository).save(any());
 
         ResponseStatusException error = assertThrowsService(validRequest());
-        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
-        assertThat(error.getReason()).contains("could not be sent");
-        String logs = String.join("\n", logAppender.list.stream()
-                .map(ILoggingEvent::getFormattedMessage).toList());
-        assertThat(logs).contains("outcome=FAILED java.lang.IllegalStateException at ")
-                .doesNotContain(SECRET_SUMMARY)
-                .doesNotContain("SMTP refused");
-        verifyNoRepositoryWrites();
+        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(error.getReason()).contains("Daily email limit");
+        verify(emailSender, never()).send(any());
     }
 
     @Test
-    void validationRejectsBadDatesSummaryPlanStatusAndHeaderInjection() {
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY.plusDays(1), SECRET_SUMMARY, "", List.of()));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY.minusDays(8), SECRET_SUMMARY, "", List.of()));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "   ", "", List.of()));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "a".repeat(2001), "", List.of()));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "ok", "a".repeat(2001), List.of()));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "ok", "",
+    void validationRejectsBadDatesSummaryPlanStatusTokenAndHeaderInjection() {
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY.plusDays(1), TOKEN, SECRET_SUMMARY, "", List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY.minusDays(8), TOKEN, SECRET_SUMMARY, "", List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "", SECRET_SUMMARY, "", List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "   ", "", List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "a".repeat(2001), "", List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "ok", "a".repeat(2001), List.of()));
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "ok", "",
                 List.of(new EmployeeWorkReportSendRequest.Item("Task", null, null, 10, "", null))));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "ok", "",
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "ok", "",
                 List.of(new EmployeeWorkReportSendRequest.Item("Task", null, null, 10, "", "UNKNOWN"))));
-        assertValidation(new EmployeeWorkReportSendRequest(TODAY, "ok", "",
+        assertValidation(new EmployeeWorkReportSendRequest(TODAY, TOKEN, "ok", "",
                 List.of(new EmployeeWorkReportSendRequest.Item("Task", null, null, -1, "", "DONE"))));
         verify(emailSender, never()).send(any());
         verifyNoRepositoryWrites();
@@ -226,9 +234,7 @@ class EmployeeWorkReportEmailServiceTest {
 
     @Test
     void rejectsHeaderInjectionInEmployeeCode() {
-        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
-                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
-                .thenReturn(0L);
+        stubQuotaAndReads();
         EmployeeAccount injected = employee();
         injected.setEmployeeCode("EMP-42\r\nBcc: attacker@example.test");
         when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(injected));
@@ -240,14 +246,7 @@ class EmployeeWorkReportEmailServiceTest {
 
     @Test
     void worksWithoutAnActiveTransactionAndDoesNotStartOne() {
-        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
-                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
-                .thenReturn(0L);
-        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee()));
-        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any())).thenReturn(List.of());
-        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
-                .thenReturn(WorkReportAttendanceReader.AttendanceData.none());
-        when(attendanceReader.sentTime(NOW)).thenReturn("29 Dec 2026, 09:30 Asia/Kolkata");
+        stubSuccessfulSend();
         doAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             assertThat(TransactionSynchronizationManager.isSynchronizationActive()).isFalse();
@@ -257,7 +256,6 @@ class EmployeeWorkReportEmailServiceTest {
         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
         service.send(EMPLOYEE_ID, validRequest());
         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-        verifyNoRepositoryWrites();
         assertNoContentInLogs();
     }
 
@@ -277,8 +275,35 @@ class EmployeeWorkReportEmailServiceTest {
     }
 
     private EmployeeWorkReportSendRequest validRequest() {
-        return new EmployeeWorkReportSendRequest(TODAY, SECRET_SUMMARY, "",
-                List.of(new EmployeeWorkReportSendRequest.Item("Task", null, null, 15, "", "COMPLETED")));
+        return new EmployeeWorkReportSendRequest(TODAY, TOKEN, SECRET_SUMMARY,
+                "Plan & <review> tomorrow",
+                List.of(new EmployeeWorkReportSendRequest.Item("Fix <login> & bug", "Core", "HIGH", 45,
+                        "note with \"quotes\" and <tags>", "COMPLETED")));
+    }
+
+    private void stubQuotaAndReads() {
+        when(deliveryRepository.countByChannelAndStatusAndSentAtUtcBetween(
+                eq(NotificationChannel.EMAIL), eq(NotificationDeliveryStatus.SENT), any(), any()))
+                .thenReturn(0L);
+        when(historyRepository.countBySentAtUtcBetween(any(), any())).thenReturn(0L);
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee()));
+        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any())).thenReturn(List.of());
+        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
+                .thenReturn(WorkReportAttendanceReader.AttendanceData.none());
+        when(attendanceReader.sentTime(NOW)).thenReturn("29 Dec 2026, 09:30 Asia/Kolkata");
+    }
+
+    private void stubSuccessfulSend() {
+        stubQuotaAndReads();
+        when(taskTimerRepository.findDailyTimerRows(eq(EMPLOYEE_ID), any(), any()))
+                .thenReturn(List.of(row("Fix <login> & bug", "Platform", TaskPriority.HIGH,
+                        TaskAssignmentStatus.IN_PROGRESS, 11L,
+                        TODAY.atTime(9, 0), TODAY.atTime(10, 30))));
+        when(attendanceReader.read(eq(EMPLOYEE_ID), eq(TODAY), eq(NOW)))
+                .thenReturn(new WorkReportAttendanceReader.AttendanceData(
+                        true, "General Shift (09:00 - 18:00)", "09:02", "18:15", List.of(),
+                        "9h 13m", "1h 00m", "8h 13m", "0h 02m", "0h 13m"));
+        doAnswer(invocation -> invocation.getArgument(0)).when(historyRepository).save(any());
     }
 
     private ResponseStatusException assertThrowsService(EmployeeWorkReportSendRequest request) {
@@ -297,6 +322,7 @@ class EmployeeWorkReportEmailServiceTest {
         verify(taskTimerRepository, never()).save(any());
         verify(deliveryRepository, never()).save(any());
         verify(deliveryRepository, never()).saveAndFlush(any());
+        verify(historyRepository, never()).save(any());
     }
 
     private void assertNoContentInLogs() {
@@ -346,12 +372,13 @@ class EmployeeWorkReportEmailServiceTest {
                     new AmsSecurityProperties.Password(12),
                     new AmsSecurityProperties.Cors(List.of("http://localhost:5173"))
             );
-            templates = new EmailTemplates("Asia/Kolkata", "https://ams.example.test",
+            EmailTemplates templates = new EmailTemplates("Asia/Kolkata", "https://ams.example.test",
                     new PasswordPolicy(properties));
             return new EmployeeWorkReportEmailService(
                     emailSender, templates,
                     employeeAccountRepository, taskTimerRepository, deliveryRepository,
-                    attendanceReader, new CompanyPeriodResolver(clock, "Asia/Kolkata"), clock,
+                    historyRepository, attendanceReader,
+                    new CompanyPeriodResolver(clock, "Asia/Kolkata"), clock,
                     emailEnabled, recipient, "Likers", 2, 7, 5);
         }
     }
