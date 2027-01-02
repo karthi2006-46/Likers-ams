@@ -122,7 +122,7 @@ export function LoginPage({
           <p>© {new Date().getFullYear()} Likers Software Solutions</p>
           <span className="inline-flex items-center gap-1.5">
             <BadgeCheck aria-hidden="true" className="size-3.5 text-brand-300" />
-            Signing in does not start attendance.
+            Your attendance starts automatically when you log in
           </span>
         </div>
       </aside>
@@ -218,7 +218,7 @@ export function LoginPage({
 
             <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-[13px] text-slate-500">
               <Clock3 aria-hidden="true" className="size-4 shrink-0 text-brand-600" />
-              <span>Signing in does not start attendance.</span>
+              <span>Your attendance starts automatically when you log in</span>
             </div>
 
             <p className="mt-6 text-center text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">

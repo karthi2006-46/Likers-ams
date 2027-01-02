@@ -1,56 +1,28 @@
 package com.likers.ams.notification;
 
 import com.likers.ams.auth.EmployeeAccount;
-import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.auth.PasswordPolicy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.format.TextStyle;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
-/** Plain-text and HTML email content with company-local times and a screen link. */
+/** Plain-text and HTML templates for the two permitted emails: welcome and daily work report. */
 @Component
 public class EmailTemplates {
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a");
     public static final String WELCOME_SUBJECT = "[Likers AMS] Welcome - your account is ready";
 
-    private final String companyTimeZone;
     private final String frontendBaseUrl;
     private final PasswordPolicy passwordPolicy;
 
     public EmailTemplates(
-            @Value("${ams.company-time-zone:}") String companyTimeZone,
             @Value("${ams.notifications.email.frontend-base-url:http://localhost:5173}") String frontendBaseUrl,
             PasswordPolicy passwordPolicy
     ) {
-        this.companyTimeZone = companyTimeZone;
         this.frontendBaseUrl = frontendBaseUrl;
         this.passwordPolicy = passwordPolicy;
-    }
-
-    public EmailMessage from(Notification notification) {
-        String localTime = localTime(notification.getCreatedAtUtc());
-        String link = linkFor(notification);
-        String subject = "[Likers AMS] " + notification.getTitle();
-        String text = notification.getTitle()
-                + "\n\n" + notification.getMessage()
-                + "\n\nTime: " + localTime
-                + "\nOpen: " + link
-                + "\n\nThis is an automated message. Please do not reply.";
-        String html = "<p><strong>" + escape(notification.getTitle()) + "</strong></p>"
-                + "<p>" + escape(notification.getMessage()) + "</p>"
-                + "<p>Time: " + escape(localTime) + "<br/>"
-                + "<a href=\"" + escape(link) + "\">Open in Likers AMS</a></p>"
-                + "<p style=\"color:#64748b;font-size:12px\">This is an automated message. Please do not reply.</p>";
-        return new EmailMessage(notification.getEmployee().getEmail(), subject, text, html);
     }
 
     /**
@@ -480,35 +452,6 @@ public class EmailTemplates {
             return "";
         }
         return headerSafe(value).replace('|', ' ').trim();
-    }
-
-    private String localTime(LocalDateTime utc) {
-        if (companyTimeZone == null || companyTimeZone.isBlank()) {
-            return utc + " UTC";
-        }
-        ZoneId zone = ZoneId.of(companyTimeZone);
-        var zoned = utc.atZone(ZoneOffset.UTC).withZoneSameInstant(zone);
-        return TIME_FORMAT.format(zoned) + " " + zone.getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
-    }
-
-    private String linkFor(Notification notification) {
-        String category = notification.getCategory() == null ? "" : notification.getCategory();
-        boolean admin = notification.getEmployee().getRole() == EmployeeRole.ADMIN;
-        String path;
-        if (category.startsWith("ATTENDANCE")) {
-            path = admin ? "/team" : "/attendance";
-        } else if (category.startsWith("ACCOUNT")) {
-            path = "/profile";
-        } else if (category.startsWith("LEAVE")) {
-            path = "/leave";
-        } else if (category.startsWith("TASK")) {
-            path = admin ? "/tasks/manage" : "/tasks";
-        } else if (category.startsWith("REPORT")) {
-            path = "/reports";
-        } else {
-            path = "/notifications";
-        }
-        return frontendBaseUrl + path;
     }
 
     private String escape(String value) {

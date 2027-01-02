@@ -372,7 +372,7 @@ class EmployeeWorkReportEmailServiceTest {
                     new AmsSecurityProperties.Password(12),
                     new AmsSecurityProperties.Cors(List.of("http://localhost:5173"))
             );
-            EmailTemplates templates = new EmailTemplates("Asia/Kolkata", "https://ams.example.test",
+            EmailTemplates templates = new EmailTemplates("https://ams.example.test",
                     new PasswordPolicy(properties));
             return new EmployeeWorkReportEmailService(
                     emailSender, templates,

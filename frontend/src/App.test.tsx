@@ -186,7 +186,7 @@ describe('authentication flow', () => {
     vi.mocked(markAllNotificationsRead).mockResolvedValue(0)
     vi.mocked(updateNotificationPreference).mockResolvedValue({
       category: 'TASK',
-      channel: 'EMAIL',
+      channel: 'IN_APP',
       enabled: true,
       critical: false,
     })
@@ -272,7 +272,7 @@ describe('authentication flow', () => {
     expect(screen.getByRole('textbox', { name: 'Login ID' })).toBeInTheDocument()
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
-    expect(screen.getAllByText('Signing in does not start attendance.')).toHaveLength(2)
+    expect(screen.getAllByText('Your attendance starts automatically when you log in')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /clock in/i })).not.toBeInTheDocument()
   })
 

@@ -95,7 +95,7 @@ describe('notifications', () => {
       },
       {
         category: 'TASK',
-        channel: 'EMAIL',
+        channel: 'IN_APP',
         enabled: false,
         critical: false,
       },
@@ -104,7 +104,7 @@ describe('notifications', () => {
     vi.mocked(markAllNotificationsRead).mockResolvedValue(1)
     vi.mocked(updateNotificationPreference).mockResolvedValue({
       category: 'TASK',
-      channel: 'EMAIL',
+      channel: 'IN_APP',
       enabled: true,
       critical: false,
     })
@@ -124,11 +124,27 @@ describe('notifications', () => {
       expect(updateNotificationPreference).toHaveBeenCalledWith(
         {
           category: 'TASK',
-          channel: 'EMAIL',
+          channel: 'IN_APP',
           enabled: true,
         },
         expect.anything(),
       ),
     )
+  })
+
+  it('does not show an email preference toggle anywhere', async () => {
+    vi.mocked(listNotifications).mockResolvedValue(page([]))
+    vi.mocked(getUnreadNotificationCount).mockResolvedValue(0)
+    vi.mocked(listNotificationPreferences).mockResolvedValue([
+      { category: 'ATTENDANCE', channel: 'IN_APP', enabled: true, critical: true },
+      { category: 'TASK', channel: 'IN_APP', enabled: true, critical: false },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('Notification preferences')).toBeInTheDocument()
+    expect(screen.queryByText(/^email$/i)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect(screen.getAllByText('In-app')).toHaveLength(2)
   })
 })

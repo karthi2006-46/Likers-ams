@@ -52,7 +52,7 @@ export async function markAllNotificationsRead(): Promise<number> {
   return data.markedRead
 }
 
-export type NotificationChannel = 'IN_APP' | 'EMAIL'
+export type NotificationChannel = 'IN_APP'
 
 export interface NotificationPreference {
   category: string

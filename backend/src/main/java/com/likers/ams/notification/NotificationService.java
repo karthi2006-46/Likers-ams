@@ -14,6 +14,12 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
+/**
+ * Single notification entry point. Every notification creates an IN_APP delivery
+ * only; an EMAIL delivery is created only when the caller explicitly passes
+ * {@code includeEmail = true} with a welcome idempotency key (WelcomeEmailService).
+ * All other events are in-app only.
+ */
 @Service
 public class NotificationService {
     /** Categories the preferences API knows about. */
@@ -43,11 +49,7 @@ public class NotificationService {
         this.clock = clock;
     }
 
-    /**
-     * The single notification entry point: creates the notification once per
-     * (employee, stable key) and one delivery row per channel. Never sends
-     * email itself - the dispatcher does that.
-     */
+    /** Default: creates the notification with an IN_APP delivery only. */
     @Transactional
     public void notifyEmployee(
             Long employeeId,
@@ -56,12 +58,13 @@ public class NotificationService {
             String message,
             String idempotencyKey
     ) {
-        notifyEmployee(employeeId, category, title, message, idempotencyKey, true);
+        notifyEmployee(employeeId, category, title, message, idempotencyKey, false);
     }
 
     /**
-     * Single notification entry point. Pass {@code includeEmail = false} when an
-     * email delivery must not be enqueued (for example while email is disabled).
+     * Explicit email opt-in. Only the welcome flow (WELCOME: idempotency key)
+     * may request an EMAIL delivery; all other events stay in-app only even if
+     * a caller passes true.
      */
     @Transactional
     public void notifyEmployee(
@@ -93,7 +96,7 @@ public class NotificationService {
         inApp.setCreatedAtUtc(now);
         deliveryRepository.save(inApp);
 
-        if (includeEmail && emailAllowed(employeeId, category)) {
+        if (includeEmail && idempotencyKey != null && idempotencyKey.startsWith(WELCOME_KEY_PREFIX)) {
             NotificationDelivery email = new NotificationDelivery();
             email.setNotification(saved);
             email.setChannel(NotificationChannel.EMAIL);
@@ -147,16 +150,16 @@ public class NotificationService {
         return notificationRepository.markAllRead(employeeId, utcNow());
     }
 
+    /** In-app preferences only; the email channel is no longer exposed. */
     @Transactional(readOnly = true)
     public List<NotificationPreferenceResponse> preferences(Long employeeId) {
         return KNOWN_CATEGORIES.stream()
-                .flatMap(category -> List.of(NotificationChannel.IN_APP, NotificationChannel.EMAIL).stream()
-                        .map(channel -> new NotificationPreferenceResponse(
-                                category,
-                                channel,
-                                storedEnabled(employeeId, category, channel),
-                                isCritical(category)
-                        )))
+                .map(category -> new NotificationPreferenceResponse(
+                        category,
+                        NotificationChannel.IN_APP,
+                        storedEnabled(employeeId, category),
+                        isCritical(category)
+                ))
                 .toList();
     }
 
@@ -167,6 +170,9 @@ public class NotificationService {
             NotificationChannel channel,
             boolean enabled
     ) {
+        if (channel != NotificationChannel.IN_APP) {
+            throw new NotificationPreferenceException("Only in-app notification preferences are supported.");
+        }
         if (!KNOWN_CATEGORIES.contains(category)) {
             throw new NotificationPreferenceException("Unknown notification category: " + category);
         }
@@ -192,17 +198,9 @@ public class NotificationService {
         return category != null && (category.startsWith("ATTENDANCE") || category.startsWith("ACCOUNT"));
     }
 
-    private boolean emailAllowed(Long employeeId, String category) {
+    private boolean storedEnabled(Long employeeId, String category) {
         boolean preferred = preferenceRepository
-                .findByEmployee_IdAndCategoryAndChannel(employeeId, category, NotificationChannel.EMAIL)
-                .map(NotificationPreference::isEnabled)
-                .orElse(true);
-        return isCritical(category) || preferred;
-    }
-
-    private boolean storedEnabled(Long employeeId, String category, NotificationChannel channel) {
-        boolean preferred = preferenceRepository
-                .findByEmployee_IdAndCategoryAndChannel(employeeId, category, channel)
+                .findByEmployee_IdAndCategoryAndChannel(employeeId, category, NotificationChannel.IN_APP)
                 .map(NotificationPreference::isEnabled)
                 .orElse(true);
         return isCritical(category) || preferred;

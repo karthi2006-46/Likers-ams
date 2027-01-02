@@ -279,7 +279,7 @@ export default function Notifications() {
 
         <Card className="h-fit">
           <CardHeader
-            description="Choose which channels may reach you. Critical account and attendance notices stay on."
+            description="In-app notification preferences. Critical account and attendance notices stay on."
             icon={Settings2}
             title="Notification preferences"
           />
@@ -313,7 +313,7 @@ export default function Notifications() {
                         className="flex items-center justify-between gap-3 text-[12px] text-slate-600"
                         key={`${preference.category}-${preference.channel}`}
                       >
-                        <span>{humanize(preference.channel)}</span>
+                        <span>In-app</span>
                         <input
                           checked={preference.enabled}
                           className="size-4 rounded border-slate-300 text-primary accent-primary focus:ring-2 focus:ring-primary focus:ring-offset-1 disabled:opacity-50"

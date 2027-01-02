@@ -138,10 +138,9 @@ class WelcomeEmailTransactionTest {
             new EmailDispatcher(
                     deliveryRepository,
                     emailSender,
-                    context.getBean(EmailTemplates.class),
                     bodyStore,
                     Clock.fixed(Instant.parse("2026-12-29T10:00:00Z"), ZoneOffset.UTC),
-                    "Asia/Kolkata", 90, true
+                    "Asia/Kolkata", 90, true, "WELCOME"
             ).dispatch();
 
             ArgumentCaptor<EmailMessage> messageCaptor = ArgumentCaptor.forClass(EmailMessage.class);
@@ -277,11 +276,10 @@ class WelcomeEmailTransactionTest {
 
         @Bean
         EmailTemplates emailTemplates(
-                @org.springframework.beans.factory.annotation.Value("${ams.company-time-zone:}") String zone,
                 @org.springframework.beans.factory.annotation.Value("${ams.notifications.email.frontend-base-url:}") String baseUrl,
                 PasswordPolicy policy
         ) {
-            return new EmailTemplates(zone, baseUrl, policy);
+            return new EmailTemplates(baseUrl, policy);
         }
 
         @Bean

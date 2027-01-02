@@ -69,9 +69,10 @@ Copy `.env.example` values into your shell. Never commit real values.
 | `AMS_RESEND_API_KEY` | empty | Resend API key (never commit) |
 | `AMS_EMAIL_ENABLED` | `false` | Enable real email delivery |
 | `AMS_EMAIL_FROM` | empty | Verified sender address |
-| `AMS_EMAIL_DAILY_LIMIT` | `90` | Daily email cap |
+| `AMS_EMAIL_DAILY_LIMIT` | `90` | Daily email cap (company hard limit ~100/day; counts SENT email deliveries + stored work report rows for today) |
+| `AMS_EMAIL_ALLOWED_KINDS` | `WELCOME` | Dispatcher allowlist; only welcome emails (`WELCOME:` key) are sent |
 | `AMS_MAIL_HOST` / `AMS_MAIL_PORT` / `AMS_MAIL_USERNAME` | `smtp.resend.com` / `587` / `resend` | Resend SMTP |
-| `AMS_FRONTEND_BASE_URL` | `http://localhost:5173` | Link target in emails |
+| `AMS_FRONTEND_BASE_URL` | `http://localhost:5173` | Login link in welcome email |
 | `AMS_EMAIL_TRANSIENT_BODY_TTL_MINUTES` | `15` | In-memory TTL for welcome email bodies with a temporary password (must cover 5 dispatcher retries) |
 | `AMS_WORK_REPORT_TO` | empty | Company mailbox for email-only employee daily work reports |
 | `AMS_WORK_REPORT_MAX_AGE_DAYS` | `7` | Maximum age of a work report date |
@@ -99,15 +100,19 @@ The first sign-in forces a password change.
 
 ## Email (Resend) setup and go-live checklist
 
-The code supports Resend SMTP; it is **not enabled** in this environment.
+The code supports Resend SMTP; it is **not enabled** in this environment. The company has a hard limit of about **100 emails per day**, so only **TWO** kinds of email are ever sent:
+
+1. **Welcome email** to a newly created employee (temporary password held transiently in memory), sent by `EmailDispatcher` for `WELCOME:` notification keys only (`AMS_EMAIL_ALLOWED_KINDS=WELCOME`).
+2. **Daily work report email** to the company mailbox (`AMS_WORK_REPORT_TO`), sent directly by `EmployeeWorkReportEmailService` through `EmailSender` (it never uses `NotificationService` or `EmailDispatcher`).
+
+Every other notification — auto close, late arrival, task events, break over limit, incomplete attendance, extension and correction decisions, leave, holiday, schedule, attendance reminders, and anything else — is **IN-APP ONLY** and is never emailed. Any pre-existing non-welcome `EMAIL` delivery row (including `PENDING` rows from before this change) is ignored by the dispatcher and never sent or retried.
 
 1. Create a Resend account and add the sending domain.
 2. Add the DNS records Resend shows (SPF, DKIM; DMARC recommended) and wait for verification.
 3. Create an API key with sending permission and store it only as `AMS_RESEND_API_KEY`.
-4. Set `AMS_EMAIL_FROM` to an address on the verified domain.
-5. Start with `AMS_EMAIL_ENABLED=true` and a low `AMS_EMAIL_DAILY_LIMIT`.
-6. Send a test notification and confirm delivery plus the outbox retry behavior.
-7. Before enabling in production, decide the backlog expiry rule for old PENDING emails (they would otherwise send when email is first enabled).
+4. Set `AMS_EMAIL_FROM` to an address on the verified domain and `AMS_WORK_REPORT_TO` to the company mailbox.
+5. Start with `AMS_EMAIL_ENABLED=true` and `AMS_EMAIL_DAILY_LIMIT=90` (leaving headroom under the ~100/day limit).
+6. Create a test employee to confirm the welcome email and retry behavior (`AMS_EMAIL_TRANSIENT_BODY_TTL_MINUTES=15`), then send one daily work report to confirm the report email.
 
 ## Tests and build
 

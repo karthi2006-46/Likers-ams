@@ -101,7 +101,7 @@ class WelcomeEmailCreationTest {
                 new AmsSecurityProperties.Cors(List.of("http://localhost:5173"))
         );
         passwordPolicy = new PasswordPolicy(properties);
-        emailTemplates = new EmailTemplates("Asia/Kolkata", "https://ams.example.test/", passwordPolicy);
+        emailTemplates = new EmailTemplates("https://ams.example.test/", passwordPolicy);
         bodyStore = new TransientEmailBodyStore(clock, 15);
         notificationService = new NotificationService(
                 notificationRepository, employeeAccountRepository, deliveryRepository,
@@ -113,8 +113,8 @@ class WelcomeEmailCreationTest {
                 employeeAccountRepository, passwordEncoder, passwordPolicy,
                 auditLogService, sessionRegistry, welcomeEmailService, clock);
         dispatcher = new EmailDispatcher(
-                deliveryRepository, emailSender, emailTemplates, bodyStore,
-                clock, "Asia/Kolkata", 2, true);
+                deliveryRepository, emailSender, bodyStore,
+                clock, "Asia/Kolkata", 2, true, "WELCOME");
 
         logAppender = new ListAppender<>();
         logAppender.start();
@@ -209,8 +209,8 @@ class WelcomeEmailCreationTest {
                 employeeAccountRepository, passwordEncoder, passwordPolicy,
                 auditLogService, sessionRegistry, welcomeEmailService, clock);
         dispatcher = new EmailDispatcher(
-                deliveryRepository, emailSender, emailTemplates, bodyStore,
-                clock, "Asia/Kolkata", 2, false);
+                deliveryRepository, emailSender, bodyStore,
+                clock, "Asia/Kolkata", 2, false, "WELCOME");
 
         EmployeeResponse response = employeeManagementService.create(createRequest(), ADMIN_ID);
         dispatcher.dispatch();
@@ -293,7 +293,7 @@ class WelcomeEmailCreationTest {
     }
 
     @Test
-    void expiredTransientBodyFailsOnlyTheWelcomeDeliveryWithBodyExpired() {
+    void expiredTransientBodyFailsTheWelcomeDeliveryAndIgnoresNonWelcomePendingRows() {
         prepareSuccessfulSave();
         employeeManagementService.create(createRequest(), ADMIN_ID);
         NotificationDelivery otherPending = new NotificationDelivery();
@@ -310,8 +310,8 @@ class WelcomeEmailCreationTest {
 
         assertThat(emailDelivery.getStatus()).isEqualTo(NotificationDeliveryStatus.FAILED);
         assertThat(emailDelivery.getLastError()).isEqualTo(EmailDispatcher.BODY_EXPIRED);
-        assertThat(otherPending.getStatus()).isEqualTo(NotificationDeliveryStatus.SENT);
-        verify(emailSender, times(1)).send(any(EmailMessage.class));
+        assertThat(otherPending.getStatus()).isEqualTo(NotificationDeliveryStatus.PENDING);
+        verify(emailSender, never()).send(any(EmailMessage.class));
         assertThat(bodyStore.get(EMAIL_DELIVERY_ID)).isEmpty();
         assertThat(welcomeEmailService.statusFor(EMPLOYEE_ID).message())
                 .isEqualTo(WelcomeEmailService.WELCOME_EMAIL_FAILURE_MESSAGE);
@@ -323,8 +323,8 @@ class WelcomeEmailCreationTest {
         prepareSuccessfulSave();
         employeeManagementService.create(createRequest(), ADMIN_ID);
         EmailDispatcher restartedDispatcher = new EmailDispatcher(
-                deliveryRepository, emailSender, emailTemplates, new TransientEmailBodyStore(clock, 15),
-                clock, "Asia/Kolkata", 2, true);
+                deliveryRepository, emailSender, new TransientEmailBodyStore(clock, 15),
+                clock, "Asia/Kolkata", 2, true, "WELCOME");
 
         restartedDispatcher.dispatch();
 

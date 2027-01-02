@@ -13,23 +13,26 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * Scheduled email dispatcher (never called from an HTTP request). Respects the
- * daily quota in the company timezone, sends critical notifications first,
- * retries up to 5 attempts and then marks the delivery FAILED. A mail outage
- * only updates delivery rows - it can never break sign-in, clock-in, breaks or
- * corrections. Welcome emails use an in-memory transient body store so that a
- * temporary password is never persisted; if that body expires or is lost on
- * restart, the delivery fails with BODY_EXPIRED instead of sending a placeholder.
+ * Scheduled dispatcher for welcome emails only (never called from an HTTP request).
+ * Respects the daily quota in the company timezone, retries up to 5 attempts and
+ * then marks the delivery FAILED. Welcome emails use an in-memory transient body
+ * store so that a temporary password is never persisted; if that body expires or
+ * is lost on restart, the delivery fails with BODY_EXPIRED instead of sending a
+ * placeholder. All other notifications are in-app only: any EMAIL delivery that
+ * does not belong to an allowed welcome flow is ignored untouched (not sent,
+ * retried, counted or modified), so old PENDING rows cannot be sent later.
  */
 @Service
 public class EmailDispatcher {
     public static final String BODY_EXPIRED = "BODY_EXPIRED";
+    public static final String DEFAULT_ALLOWED_KINDS = "WELCOME";
 
     private static final Logger log = LoggerFactory.getLogger(EmailDispatcher.class);
     private static final int MAX_ATTEMPTS = 5;
@@ -38,31 +41,35 @@ public class EmailDispatcher {
 
     private final NotificationDeliveryRepository deliveryRepository;
     private final EmailSender emailSender;
-    private final EmailTemplates emailTemplates;
     private final TransientEmailBodyStore transientBodyStore;
     private final Clock clock;
     private final String companyTimeZone;
     private final int dailyLimit;
     private final boolean emailEnabled;
+    private final Set<String> allowedKinds;
 
     public EmailDispatcher(
             NotificationDeliveryRepository deliveryRepository,
             EmailSender emailSender,
-            EmailTemplates emailTemplates,
             TransientEmailBodyStore transientBodyStore,
             Clock clock,
             @Value("${ams.company-time-zone:}") String companyTimeZone,
             @Value("${ams.notifications.email.daily-limit:90}") int dailyLimit,
-            @Value("${ams.notifications.email.enabled:false}") boolean emailEnabled
+            @Value("${ams.notifications.email.enabled:false}") boolean emailEnabled,
+            @Value("${ams.notifications.email.allowed-kinds:WELCOME}") String allowedKinds
     ) {
         this.deliveryRepository = deliveryRepository;
         this.emailSender = emailSender;
-        this.emailTemplates = emailTemplates;
         this.transientBodyStore = transientBodyStore;
         this.clock = clock;
         this.companyTimeZone = companyTimeZone;
         this.dailyLimit = dailyLimit;
         this.emailEnabled = emailEnabled;
+        this.allowedKinds = allowedKinds == null ? Set.of() : Arrays.stream(allowedKinds.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .map(String::toUpperCase)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @Scheduled(cron = "${ams.notifications.email.dispatch-cron:0 * * * * *}")
@@ -85,26 +92,25 @@ public class EmailDispatcher {
             return;
         }
 
-        List<NotificationDelivery> pending = new ArrayList<>(
-                deliveryRepository.findByChannelAndStatusOrderByCreatedAtUtcAsc(
-                        NotificationChannel.EMAIL,
-                        NotificationDeliveryStatus.PENDING,
-                        PageRequest.of(0, BATCH_SIZE)
-                ));
-        pending.sort(Comparator.comparingInt(delivery ->
-                NotificationService.isCritical(delivery.getNotification().getCategory()) ? 0 : 1));
+        List<NotificationDelivery> pending = deliveryRepository.findByChannelAndStatusOrderByCreatedAtUtcAsc(
+                NotificationChannel.EMAIL,
+                NotificationDeliveryStatus.PENDING,
+                PageRequest.of(0, BATCH_SIZE)
+        );
 
         LocalDateTime nowUtc = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         for (NotificationDelivery delivery : pending) {
+            if (!isAllowedKind(delivery)) {
+                // Legacy or non-welcome EMAIL delivery: ignore untouched so it is
+                // never sent, retried, counted or modified.
+                continue;
+            }
             if (sentToday >= dailyLimit) {
                 // Quota reached: the rest stays PENDING for the next day.
                 break;
             }
-            boolean welcomeDelivery = isWelcomeDelivery(delivery);
-            Optional<EmailMessage> transientBody = welcomeDelivery
-                    ? transientBodyStore.get(delivery.getId())
-                    : Optional.empty();
-            if (welcomeDelivery && transientBody.isEmpty()) {
+            Optional<EmailMessage> transientBody = transientBodyStore.get(delivery.getId());
+            if (transientBody.isEmpty()) {
                 delivery.setAttempts(delivery.getAttempts() + 1);
                 delivery.setStatus(NotificationDeliveryStatus.FAILED);
                 delivery.setLastError(BODY_EXPIRED);
@@ -113,10 +119,8 @@ public class EmailDispatcher {
                 continue;
             }
             try {
-                EmailMessage message = transientBody
-                        .orElseGet(() -> emailTemplates.from(delivery.getNotification()));
-                emailSender.send(message);
-                transientBody.ifPresent(body -> transientBodyStore.remove(delivery.getId()));
+                emailSender.send(transientBody.get());
+                transientBodyStore.remove(delivery.getId());
                 delivery.setAttempts(delivery.getAttempts() + 1);
                 delivery.setStatus(NotificationDeliveryStatus.SENT);
                 delivery.setSentAtUtc(nowUtc);
@@ -127,7 +131,7 @@ public class EmailDispatcher {
                 delivery.setAttempts(attempts);
                 delivery.setLastError(truncate(exception.getClass().getSimpleName()));
                 if (attempts >= MAX_ATTEMPTS) {
-                    transientBody.ifPresent(body -> transientBodyStore.remove(delivery.getId()));
+                    transientBodyStore.remove(delivery.getId());
                     delivery.setStatus(NotificationDeliveryStatus.FAILED);
                 }
                 log.warn(
@@ -141,10 +145,14 @@ public class EmailDispatcher {
         }
     }
 
-    private boolean isWelcomeDelivery(NotificationDelivery delivery) {
+    private boolean isAllowedKind(NotificationDelivery delivery) {
         String key = delivery.getNotification() == null
                 ? null : delivery.getNotification().getIdempotencyKey();
-        return key != null && key.startsWith(NotificationService.WELCOME_KEY_PREFIX);
+        if (key == null) {
+            return false;
+        }
+        return allowedKinds.stream().anyMatch(kind ->
+                "WELCOME".equals(kind) && key.startsWith(NotificationService.WELCOME_KEY_PREFIX));
     }
 
     private String truncate(String value) {

@@ -20,11 +20,7 @@ class EmailTemplatesWelcomeTest {
                 new AmsSecurityProperties.Password(minimumLength),
                 new AmsSecurityProperties.Cors(List.of("http://localhost:5173"))
         );
-        return new EmailTemplates(
-                "Asia/Kolkata",
-                "https://ams.example.test/",
-                new PasswordPolicy(properties)
-        );
+        return new EmailTemplates("https://ams.example.test/", new PasswordPolicy(properties));
     }
 
     private EmployeeAccount account() {
