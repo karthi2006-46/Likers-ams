@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -117,14 +118,16 @@ class BusinessSettingsServiceTest {
     }
 
     @Test
-    void anInvalidWorkReportLockTimeIsRejected() {
-        assertThatThrownBy(() -> service.update(
-                "WORK_REPORT_LOCK_TIME",
-                new ObjectMapper().getNodeFactory().textNode("25:99"),
-                ADMIN_ID,
-                null
-        )).isInstanceOf(SettingsValidationException.class)
-                .hasMessageContaining("18:00");
+    void removedLegacyWorkReportSettingsAreRejected() {
+        for (String key : List.of("WORK_REPORT_LOCK_TIME", "WORK_REPORT_REMINDER_TIME", "WORK_REPORT_DIGEST_TIME")) {
+            assertThatThrownBy(() -> service.update(
+                    key,
+                    new ObjectMapper().getNodeFactory().textNode("18:00"),
+                    ADMIN_ID,
+                    null
+            )).isInstanceOf(SettingsValidationException.class)
+                    .hasMessageContaining("Unknown business setting");
+        }
     }
 
     @Test

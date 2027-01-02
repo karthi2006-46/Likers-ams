@@ -7,7 +7,6 @@ import App from './App'
 import {
   clockIn,
   getAttendanceHistory,
-  getAttendanceReviewSummary,
   getTeamAttendance,
   getTodayAttendance,
   listAdminCorrections,
@@ -41,7 +40,6 @@ vi.mock('./api/attendance', () => ({
   clockOut: vi.fn(),
   endBreak: vi.fn(),
   getAttendanceHistory: vi.fn(),
-  getAttendanceReviewSummary: vi.fn(),
   getTeamAttendance: vi.fn(),
   getTodayAttendance: vi.fn(),
   listAdminCorrections: vi.fn(),
@@ -61,6 +59,12 @@ vi.mock('./api/employees', () => ({
   listEmployees: vi.fn(),
   setEmployeeActive: vi.fn(),
   updateEmployee: vi.fn(),
+}))
+
+vi.mock('./api/adminWorkReportHistory', () => ({
+  getAdminWorkReportHistoryDetail: vi.fn(),
+  listAdminWorkReportHistory: vi.fn(),
+  listMissingAdminWorkReportHistory: vi.fn(),
 }))
 
 vi.mock('./api/workReports', () => ({
@@ -201,7 +205,6 @@ describe('authentication flow', () => {
       totalElements: 0,
       totalPages: 0,
     })
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
     vi.mocked(listAdminCorrections).mockResolvedValue({
       content: [],
       page: 0,
@@ -371,6 +374,47 @@ describe('authentication flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
     expect(getTrackedTasks).not.toHaveBeenCalled()
+  })
+
+  it('lets an Admin open the Work Report Inbox with its distinct sidebar label', async () => {
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'admin-1',
+      role: 'ADMIN',
+      mustChangePassword: false,
+    })
+    renderApp('/work-report-inbox')
+
+    expect(await screen.findByRole('heading', { name: 'Work Report Inbox' }, { timeout: 5000 }))
+      .toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Work Report Inbox' })).toHaveAttribute(
+      'href', '/work-report-inbox',
+    )
+    expect(screen.queryByRole('link', { name: 'Work reports' })).not.toBeInTheDocument()
+  })
+
+  it('no longer exposes the removed legacy work reports route', async () => {
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'admin-1',
+      role: 'ADMIN',
+      mustChangePassword: false,
+    })
+    renderApp('/work-reports/admin')
+
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Work reports' })).not.toBeInTheDocument()
+  })
+
+  it('redirects an employee away from the Work Report Inbox and hides its sidebar item', async () => {
+    vi.mocked(currentUser).mockResolvedValue({
+      loginId: 'employee-1',
+      role: 'EMPLOYEE',
+      mustChangePassword: false,
+    })
+    renderApp('/work-report-inbox')
+
+    expect(await screen.findByRole('heading', { name: 'Employee dashboard' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Work Report Inbox' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Work Report Inbox' })).not.toBeInTheDocument()
   })
 
   it('clears the work report draft on sign out', async () => {

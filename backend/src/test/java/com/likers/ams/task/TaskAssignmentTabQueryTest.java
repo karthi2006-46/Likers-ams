@@ -226,7 +226,6 @@ class TaskAssignmentTabQueryTest {
         session.setClockInAtUtc(NOW.minusHours(2));
         session.setTimezoneId("Asia/Kolkata");
         session.setClockInSource("TEST");
-        session.setNeedsReview(false);
         session.setCreatedAtUtc(NOW.minusHours(2));
         session.setUpdatedAtUtc(NOW.minusHours(2));
         AttendanceSession savedSession = attendanceSessionRepository.saveAndFlush(session);

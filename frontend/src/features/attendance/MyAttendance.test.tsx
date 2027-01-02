@@ -32,6 +32,27 @@ function record(overrides: Partial<AttendanceRecord> = {}): AttendanceRecord {
     breakSeconds: 3600,
     breaks: [],
     dayType: 'WORKING_DAY',
+    metrics: {
+      loginSeconds: 32400,
+      breakSeconds: 3600,
+      netWorkSeconds: 28800,
+      requiredNetSeconds: 28800,
+      breakAllowanceSeconds: 3600,
+      shortfallSeconds: 0,
+      overtimeSeconds: 0,
+      late: false,
+      lateMinutes: 0,
+      netWorkTone: 'GREEN',
+      breakTone: 'YELLOW',
+      lateTone: 'NEUTRAL',
+      shortfallTone: 'NEUTRAL',
+      overtimeTone: 'NEUTRAL',
+      lateLabel: 'On time',
+      netWorkLabel: 'Required net work met',
+      breakLabel: 'Within break allowance',
+      shortfallLabel: 'No shortfall',
+      overtimeLabel: 'No overtime',
+    },
     ...overrides,
   }
 }
@@ -104,7 +125,6 @@ describe('my attendance', () => {
           clockOutAtUtc: null,
           dayResultStatus: 'ABSENT',
           incomplete: true,
-          needsReview: true,
         }),
       ]),
     )
@@ -114,7 +134,21 @@ describe('my attendance', () => {
 
     expect((await screen.findAllByText('Absent')).length).toBeGreaterThan(0)
     expect((await screen.findAllByText('Incomplete')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Needs review').length).toBeGreaterThan(0)
+  })
+
+  it('shows no schedule assigned next to days without a schedule', async () => {
+    vi.mocked(getAttendanceHistory).mockResolvedValue(
+      page([
+        record({
+          metrics: { ...record().metrics!, scheduleMissing: true },
+        }),
+      ]),
+    )
+    vi.mocked(listMyCorrections).mockResolvedValue(page([]))
+
+    renderPage()
+
+    expect(await screen.findByText('No schedule assigned')).toBeInTheDocument()
   })
 
   it('shows a retryable error when history fails', async () => {

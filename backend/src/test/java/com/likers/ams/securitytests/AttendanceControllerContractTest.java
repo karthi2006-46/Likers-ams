@@ -5,13 +5,9 @@ import com.likers.ams.attendance.AttendanceManagementService;
 import com.likers.ams.attendance.AttendanceCorrectionRequestService;
 import com.likers.ams.attendance.SignInHook;
 import com.likers.ams.attendance.AttendanceReviewService;
-import com.likers.ams.attendance.AttendanceExplanationDecision;
 import com.likers.ams.attendance.AttendanceResponse;
 import com.likers.ams.attendance.AttendanceState;
 import com.likers.ams.attendance.api.AdminAttendanceController;
-import com.likers.ams.attendance.api.AttendanceReviewSummaryResponse;
-import com.likers.ams.attendance.api.AttendanceExplanationResponse;
-import com.likers.ams.attendance.api.AttendanceReviewItem;
 import com.likers.ams.attendance.api.AttendanceController;
 import com.likers.ams.common.api.GlobalExceptionHandler;
 import com.likers.ams.attendance.api.TeamAttendancePageResponse;
@@ -25,8 +21,6 @@ import com.likers.ams.report.AttendanceReportService;
 import com.likers.ams.report.PayrollReportExcelExporter;
 import com.likers.ams.report.ReportPdfExporter;
 import com.likers.ams.report.api.AttendanceReportsController;
-import com.likers.ams.workreport.WorkReportService;
-import com.likers.ams.workreport.api.WorkReportController;
 import com.likers.ams.auth.AccountPrincipal;
 import com.likers.ams.auth.AuthEventService;
 import com.likers.ams.auth.EmployeeRole;
@@ -95,8 +89,6 @@ class AttendanceControllerContractTest {
     private AuditLogQueryService auditLogQueryService;
     @Autowired
     private SignInHook signInHook;
-    @Autowired
-    private WorkReportService workReportService;
 
     @Test
     void employeeCanReadOwnCurrentAttendanceState() throws Exception {
@@ -112,7 +104,7 @@ class AttendanceControllerContractTest {
                 0,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(get("/api/v1/attendance/today")
@@ -159,7 +151,7 @@ class AttendanceControllerContractTest {
                 0,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/clock-in")
@@ -187,7 +179,7 @@ class AttendanceControllerContractTest {
                 0,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/clock-out")
@@ -214,7 +206,7 @@ class AttendanceControllerContractTest {
                 0,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/breaks/start")
@@ -243,7 +235,7 @@ class AttendanceControllerContractTest {
                 900,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(post("/api/v1/attendance/breaks/801/end")
@@ -317,73 +309,11 @@ class AttendanceControllerContractTest {
     }
 
     @Test
-    void adminCanReadAttendanceReviewSummary() throws Exception {
-        when(attendanceManagementService.reviewSummary()).thenReturn(new AttendanceReviewSummaryResponse(2));
-        mockMvc.perform(get("/api/v1/admin/attendance/review-summary")
-                        .session(authenticatedSession())
-                        .with(user(new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.needsReviewCount").value(2));
-    }
-
-    @Test
     void employeeCannotReadTeamAttendanceSummary() throws Exception {
         mockMvc.perform(get("/api/v1/admin/attendance/team-state")
                         .session(authenticatedSession())
                         .with(user(employeePrincipal())))
                 .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCanSubmitExplanationForOwnSessionOnly() throws Exception {
-        when(attendanceReviewService.submitExplanation(
-                eq(EMPLOYEE_ID), eq(701L), org.mockito.ArgumentMatchers.any()
-        )).thenReturn(new AttendanceExplanationResponse(
-                81L, 701L, LocalDate.of(2026, 12, 5), "Clock-out terminal was unavailable",
-                null, AttendanceExplanationDecision.PENDING, null,
-                LocalDateTime.of(2026, 12, 5, 10, 0), null
-        ));
-
-        mockMvc.perform(post("/api/v1/attendance/701/explanation")
-                        .session(authenticatedSession())
-                        .with(user(employeePrincipal()))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"reason":"Clock-out terminal was unavailable"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.decision").value("PENDING"));
-
-        verify(attendanceReviewService).submitExplanation(
-                eq(EMPLOYEE_ID), eq(701L), org.mockito.ArgumentMatchers.any()
-        );
-    }
-
-    @Test
-    void adminCanFlagAttendanceForReview() throws Exception {
-        when(attendanceReviewService.flagForReview(
-                eq(701L), org.mockito.ArgumentMatchers.any(), eq(9L)
-        )).thenReturn(new AttendanceReviewItem(
-                701L, EMPLOYEE_ID, "Test Employee", "EMP-42",
-                LocalDate.of(2026, 12, 5), LocalDateTime.of(2026, 12, 5, 4, 0),
-                LocalDateTime.of(2026, 12, 5, 12, 0), "Times need verification", null
-        ));
-
-        mockMvc.perform(post("/api/v1/admin/attendance/sessions/701/review")
-                        .session(authenticatedSession())
-                        .with(user(new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false)))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"reason":"Times need verification"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.attendanceSessionId").value(701));
-
-        verify(attendanceReviewService).flagForReview(
-                eq(701L), org.mockito.ArgumentMatchers.any(), eq(9L)
-        );
     }
 
     @Test
@@ -394,7 +324,7 @@ class AttendanceControllerContractTest {
                 701L, EMPLOYEE_ID, LocalDate.of(2026, 12, 5),
                 LocalDateTime.of(2026, 12, 5, 8, 0), LocalDateTime.of(2026, 12, 5, 16, 0),
                 "Asia/Kolkata", AttendanceState.COMPLETED, 28800, 0, List.of(),
-                AttendanceDayType.WORKING_DAY, null, null, null, null, 0, false, false, null
+                AttendanceDayType.WORKING_DAY, null, null, null, null, 0, false, null
         ));
 
         mockMvc.perform(put("/api/v1/admin/attendance/sessions/701/correction")
@@ -509,44 +439,6 @@ class AttendanceControllerContractTest {
     }
 
     @Test
-    void employeeCannotAccessAdminAttendanceReviewQueue() throws Exception {
-        mockMvc.perform(get("/api/v1/admin/attendance/reviews")
-                        .session(authenticatedSession())
-                        .with(user(employeePrincipal())))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotReadAdminAttendanceReviewSummary() throws Exception {
-        mockMvc.perform(get("/api/v1/admin/attendance/review-summary")
-                        .session(authenticatedSession())
-                        .with(user(employeePrincipal())))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotFlagAttendanceForReview() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/attendance/sessions/1/review")
-                        .session(authenticatedSession())
-                        .with(user(employeePrincipal()))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"test\"}"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void employeeCannotDecideAnAttendanceExplanation() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/attendance/explanations/1/decision")
-                        .session(authenticatedSession())
-                        .with(user(employeePrincipal()))
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"decision\":\"ACCEPTED\",\"reason\":\"test\"}"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
     void employeeCannotCorrectAttendance() throws Exception {
         mockMvc.perform(put("/api/v1/admin/attendance/sessions/1/correction")
                         .session(authenticatedSession())
@@ -625,11 +517,76 @@ class AttendanceControllerContractTest {
     }
 
     @Test
-    void employeeCannotReadAdminWorkReports() throws Exception {
-        mockMvc.perform(get("/api/v1/admin/work-reports")
+    void removedLegacyWorkReportAndReviewEndpointsReturn404() throws Exception {
+        var admin = new AccountPrincipal(9L, "admin", "Admin", EmployeeRole.ADMIN, false);
+        for (String path : List.of(
+                "/api/v1/work-reports/today",
+                "/api/v1/work-reports",
+                "/api/v1/admin/work-reports",
+                "/api/v1/admin/work-reports/7",
+                "/api/v1/admin/attendance/review-summary",
+                "/api/v1/admin/attendance/reviews",
+                "/api/v1/attendance/reviews")) {
+            mockMvc.perform(get(path)
+                            .session(authenticatedSession())
+                            .with(user(admin)))
+                    .andExpect(status().isNotFound());
+        }
+        for (String path : List.of(
+                "/api/v1/admin/attendance/sessions/701/review",
+                "/api/v1/admin/attendance/explanations/1/decision",
+                "/api/v1/attendance/701/explanation")) {
+            mockMvc.perform(post(path)
+                            .session(authenticatedSession())
+                            .with(user(admin))
+                            .with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isNotFound());
+        }
+        mockMvc.perform(put("/api/v1/work-reports/today")
+                        .session(authenticatedSession())
+                        .with(user(admin))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/work-reports/today/submit")
+                        .session(authenticatedSession())
+                        .with(user(admin))
+                        .with(csrf()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/v1/admin/work-reports/7")
+                        .session(authenticatedSession())
+                        .with(user(admin))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNotFound());
+
+        // EMPLOYEE still gets 403 on all remaining admin endpoints.
+        for (String path : List.of(
+                "/api/v1/admin/attendance/team-state",
+                "/api/v1/admin/attendance/corrections",
+                "/api/v1/admin/audit")) {
+            mockMvc.perform(get(path)
+                            .session(authenticatedSession())
+                            .with(user(employeePrincipal())))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(get("/api/v1/admin/reports/attendance")
+                        .param("period", "DAILY")
+                        .param("date", "2026-12-05")
                         .session(authenticatedSession())
                         .with(user(employeePrincipal())))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void legacyWorkReportReminderJobIsGone() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        Class.forName("com.likers.ams.workreport.WorkReportReminderService"))
+                .isInstanceOf(ClassNotFoundException.class);
     }
 
     private AttendanceResponse attendanceResponseFor(Long employeeId) {
@@ -650,7 +607,6 @@ class AttendanceControllerContractTest {
                 null,
                 null,
                 0,
-                false,
                 false,
                 null
         );
@@ -685,7 +641,6 @@ class AttendanceControllerContractTest {
             AdminAttendanceController.class,
             AttendanceReportsController.class,
             AuditLogController.class,
-            WorkReportController.class,
             GlobalExceptionHandler.class,
             TestConfiguration.class
     })
@@ -747,11 +702,6 @@ class AttendanceControllerContractTest {
         @Bean
         AuditLogQueryService auditLogQueryService() {
             return org.mockito.Mockito.mock(AuditLogQueryService.class);
-        }
-
-        @Bean
-        WorkReportService workReportService() {
-            return org.mockito.Mockito.mock(WorkReportService.class);
         }
 
         @Bean

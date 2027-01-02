@@ -153,7 +153,7 @@ class AttendanceCorrectionRequestServiceTest {
                 .thenReturn(List.of());
         when(attendanceManagementService.reevaluateAttendance(any(), any(), any()))
                 .thenReturn(new AttendanceManagementService.AttendanceEvaluation(
-                        AttendanceDayStatus.PRESENT, false, null, "1.1", 30600, 0));
+                        AttendanceDayStatus.PRESENT, false, "1.1", 30600, 0));
         when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))
@@ -201,7 +201,7 @@ class AttendanceCorrectionRequestServiceTest {
                 .thenReturn(List.of());
         when(attendanceManagementService.reevaluateAttendance(any(), any(), any()))
                 .thenReturn(new AttendanceManagementService.AttendanceEvaluation(
-                        AttendanceDayStatus.PRESENT, false, null, "1.1", 30600, 0));
+                        AttendanceDayStatus.PRESENT, false, "1.1", 30600, 0));
         when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))
@@ -235,7 +235,7 @@ class AttendanceCorrectionRequestServiceTest {
                 .thenReturn(List.of());
         when(attendanceManagementService.reevaluateAttendance(any(), any(), any()))
                 .thenReturn(new AttendanceManagementService.AttendanceEvaluation(
-                        AttendanceDayStatus.PRESENT, false, null, "1.1", 30600, 0));
+                        AttendanceDayStatus.PRESENT, false, "1.1", 30600, 0));
         when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(attendanceCorrectionRepository.save(any(AttendanceCorrection.class)))

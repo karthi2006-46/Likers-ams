@@ -112,8 +112,8 @@ class AttendanceAutomationJobsTest {
 
             assertThat(session.getClockOutAtUtc()).isNull();
             assertThat(session.getAttendanceDayStatus()).isEqualTo("INCOMPLETE");
-            assertThat(session.isNeedsReview()).isTrue();
-            assertThat(session.getReviewReason()).isEqualTo("Missing sign-out");
+            assertThat(ReviewFlagInspection.isFlagged(session)).isFalse();
+            assertThat(ReviewFlagInspection.hasReason(session)).isFalse();
             verify(attendanceSessionRepository, times(1)).saveAndFlush(session);
             verify(notificationService, times(1)).notifyEmployee(
                     eq(EMPLOYEE_ID), anyString(), anyString(), anyString(),

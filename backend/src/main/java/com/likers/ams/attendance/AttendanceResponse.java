@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * One employee's attendance day. Additive employee-facing fields (schedule
- * context, review flags and the persisted day result) are always resolved for
+ * context and the persisted day result) are always resolved for
  * the signed-in principal's own data.
  */
 public record AttendanceResponse(
@@ -30,7 +30,6 @@ public record AttendanceResponse(
         LocalTime shiftEndTime,
         long shiftSeconds,
         boolean incomplete,
-        boolean needsReview,
         AttendanceDayStatus dayResultStatus
 ) {
 }

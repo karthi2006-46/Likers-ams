@@ -27,4 +27,14 @@ describe('navigation after the removal request', () => {
     expect(paths('EMPLOYEE')).toContain('/work-report')
     expect(paths('ADMIN')).not.toContain('/work-report')
   })
+
+  it('exposes Work Report Inbox for admins and no legacy work reports or review queue items', () => {
+    const adminItems = sectionsForRole('ADMIN').flatMap((section) => section.items)
+    expect(adminItems.map((item) => item.to)).toContain('/work-report-inbox')
+    expect(adminItems.find((item) => item.to === '/work-report-inbox')?.label)
+      .toBe('Work Report Inbox')
+    expect(paths('ADMIN')).not.toContain('/work-reports/admin')
+    expect(paths('ADMIN')).not.toContain('/reviews')
+    expect(paths('EMPLOYEE')).not.toContain('/work-report-inbox')
+  })
 })

@@ -201,7 +201,7 @@ export default function Notifications() {
           <CardBody className="p-0">
             {items.length === 0 ? (
               <EmptyState
-                description="Updates about leave, attendance reviews, tasks and account changes will appear here."
+                description="Updates about leave, attendance changes, tasks and account changes will appear here."
                 icon={Inbox}
                 title="You have no notifications"
               />

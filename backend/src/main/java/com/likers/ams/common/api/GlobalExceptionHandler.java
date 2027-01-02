@@ -25,7 +25,6 @@ import com.likers.ams.settings.SettingsValidationException;
 import com.likers.ams.task.TaskConflictException;
 import com.likers.ams.task.TaskNotFoundException;
 import com.likers.ams.task.TaskValidationException;
-import com.likers.ams.workreport.WorkReportConflictException;
 import com.likers.ams.workreport.WorkReportValidationException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -154,11 +153,6 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TaskValidationException.class)
     public ResponseEntity<ApiError> handleTaskValidation(TaskValidationException exception) {
         return response(HttpStatus.BAD_REQUEST, "TASK_VALIDATION", exception.getMessage());
-    }
-
-    @ExceptionHandler(WorkReportConflictException.class)
-    public ResponseEntity<ApiError> handleWorkReportConflict(WorkReportConflictException exception) {
-        return response(HttpStatus.CONFLICT, "WORK_REPORT_CONFLICT", exception.getMessage());
     }
 
     @ExceptionHandler(WorkReportValidationException.class)

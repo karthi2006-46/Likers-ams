@@ -22,8 +22,8 @@ import java.util.List;
 /**
  * Policy 4.4: when the day's break time first exceeds the schedule allowance,
  * send one notification per day to the employee and the admins. Idempotent via
- * the stable key BREAK_OVER_LIMIT:&lt;employeeId&gt;:&lt;workday&gt;. Also flags an
- * unfinished break left running past shift end (never ends it automatically).
+ * the stable key BREAK_OVER_LIMIT:&lt;employeeId&gt;:&lt;workday&gt;. Also notifies
+ * an unfinished break left running past shift end (never ends it automatically).
  */
 @Service
 public class BreakOverLimitService {
@@ -106,12 +106,6 @@ public class BreakOverLimitService {
                     shiftEnd = shiftEnd.plusDays(1);
                 }
                 if (nowLocal.isAfter(shiftEnd)) {
-                    if (!"Unfinished break".equals(session.getReviewReason())) {
-                        session.setNeedsReview(true);
-                        session.setReviewReason("Unfinished break");
-                        session.setUpdatedAtUtc(nowUtc);
-                        attendanceSessionRepository.saveAndFlush(session);
-                    }
                     notificationService.notifyEmployee(
                             employeeId,
                             "ATTENDANCE",

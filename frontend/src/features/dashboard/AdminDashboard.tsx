@@ -5,7 +5,6 @@ import {
   ArrowRight,
   CalendarDays,
   CheckSquare,
-  ClipboardList,
   Clock3,
   Coffee,
   FileBarChart,
@@ -18,7 +17,6 @@ import {
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  getAttendanceReviewSummary,
   getTeamAttendance,
   listAdminCorrections,
   type TeamAttendanceItem,
@@ -74,12 +72,6 @@ const quickLinks = [
     description: 'Daily, weekly and monthly totals.',
   },
   {
-    to: '/work-reports/admin',
-    icon: ClipboardList,
-    title: 'Work reports',
-    description: 'Employee reports and audited edits.',
-  },
-  {
     to: '/settings',
     icon: Activity,
     title: 'Business settings',
@@ -94,10 +86,6 @@ export function AdminDashboard() {
     queryKey: ['attendance', 'team', teamPage],
     queryFn: () => getTeamAttendance(teamPage),
     refetchInterval: 30_000,
-  })
-  const review = useQuery({
-    queryKey: ['attendance', 'review-summary'],
-    queryFn: getAttendanceReviewSummary,
   })
   const corrections = useQuery({
     queryKey: ['approvals', 'corrections'],
@@ -114,7 +102,6 @@ export function AdminDashboard() {
 
   if (
     team.isPending ||
-    review.isPending ||
     corrections.isPending ||
     extensions.isPending ||
     overdue.isPending
@@ -122,11 +109,11 @@ export function AdminDashboard() {
     return <PageLoading label="Loading team attendance…" />
   }
 
-  if (team.isError || review.isError || corrections.isError || extensions.isError || overdue.isError) {
+  if (team.isError || corrections.isError || extensions.isError || overdue.isError) {
     return (
       <div>
         <PageHeader
-          description="A live read on your team’s attendance and the records waiting for review."
+          description="A live read on your team’s attendance and the requests waiting for a decision."
           eyebrow="Administration"
           title="Admin dashboard"
         />
@@ -134,7 +121,6 @@ export function AdminDashboard() {
           description="The team summary could not be loaded. Confirm the company timezone is configured and try again."
           onRetry={() => {
             void team.refetch()
-            void review.refetch()
             void corrections.refetch()
             void extensions.refetch()
             void overdue.refetch()
@@ -168,12 +154,7 @@ export function AdminDashboard() {
   const overtimeToday = employees.filter(
     (item) => (item.attendance.metrics?.overtimeSeconds ?? 0) > 0,
   ).length
-  const exceptions = employees.filter(
-    (item) =>
-      item.attendance.incomplete ||
-      item.attendance.needsReview ||
-      item.attendance.dayResultStatus === 'NEEDS_REVIEW',
-  ).length
+  const exceptions = employees.filter((item) => item.attendance.incomplete).length
   const pendingCorrections = (corrections.data?.content ?? []).filter(
     (item) => item.status === 'PENDING',
   ).length
@@ -182,7 +163,7 @@ export function AdminDashboard() {
   ).length
   const pendingApprovals = pendingCorrections + pendingExtensions
 
-  const reviewQueue = [...employees]
+  const topEmployees = [...employees]
     .filter((item) => item.attendance.state !== 'NOT_STARTED')
     .sort((a, b) => b.attendance.workedSeconds - a.attendance.workedSeconds)
     .slice(0, 6)
@@ -194,7 +175,6 @@ export function AdminDashboard() {
     { label: 'Leave today', value: leaveToday, tone: 'text-sky-700' },
     { label: 'Overtime today', value: overtimeToday, tone: 'text-slate-700' },
     { label: 'Exceptions', value: exceptions, tone: exceptions > 0 ? 'text-red-700' : 'text-slate-700' },
-    // { label: 'Needs review', value: needsReview, tone: needsReview > 0 ? 'text-amber-700' : 'text-slate-700' },
     { label: 'Overdue tasks', value: overdue.data?.totalElements ?? 0, tone: (overdue.data?.totalElements ?? 0) > 0 ? 'text-red-700' : 'text-slate-700' },
     { label: 'Completed today', value: completed, tone: 'text-emerald-700' },
     { label: 'Not started', value: notStarted, tone: 'text-slate-700' },
@@ -347,9 +327,12 @@ export function AdminDashboard() {
                   id: 'workday',
                   header: 'Workday',
                   cell: (item: TeamAttendanceItem) => (
-                    <span className="whitespace-nowrap text-[13px] text-slate-600">
-                      {formatShortDate(item.attendance.workday)}
-                    </span>
+                    <div className="whitespace-nowrap text-[13px] text-slate-600">
+                      <span>{formatShortDate(item.attendance.workday)}</span>
+                      {item.attendance.metrics?.scheduleMissing && (
+                        <p className="text-[11px] text-slate-500">No schedule assigned</p>
+                      )}
+                    </div>
                   ),
                 },
                 {
@@ -362,7 +345,7 @@ export function AdminDashboard() {
                   ),
                 },
               ]}
-              data={reviewQueue}
+              data={topEmployees}
               emptyDescription="Active employees and their attendance will appear here."
               emptyTitle="No attendance to show yet"
               getRowKey={(item) => item.employeeId}

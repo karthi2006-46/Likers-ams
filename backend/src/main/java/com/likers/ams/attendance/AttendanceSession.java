@@ -49,6 +49,8 @@ public class AttendanceSession {
     @Column(name = "auto_close_policy_version", length = 80)
     private String autoClosePolicyVersion;
 
+    // Mapped for schema compatibility only (NOT NULL column, default false);
+    // no code path sets these fields for new data.
     @Column(name = "needs_review", nullable = false)
     private boolean needsReview;
 
@@ -157,16 +159,8 @@ public class AttendanceSession {
         return needsReview;
     }
 
-    public void setNeedsReview(boolean needsReview) {
-        this.needsReview = needsReview;
-    }
-
     public String getReviewReason() {
         return reviewReason;
-    }
-
-    public void setReviewReason(String reviewReason) {
-        this.reviewReason = reviewReason;
     }
 
         public LocalDateTime getCorrectedAtUtc() {

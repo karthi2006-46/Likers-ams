@@ -5,7 +5,6 @@ import com.likers.ams.auth.EmployeeAccount;
 import com.likers.ams.auth.EmployeeAccountRepository;
 import com.likers.ams.auth.EmployeeRole;
 import com.likers.ams.employee.EmployeeNotFoundException;
-import com.likers.ams.attendance.api.AttendanceReviewSummaryResponse;
 import com.likers.ams.attendance.api.TeamAttendanceItem;
 import com.likers.ams.attendance.api.TeamAttendancePageResponse;
 import com.likers.ams.holiday.HolidayRepository;
@@ -234,11 +233,6 @@ public class AttendanceManagementService {
     }
 
     @Transactional(readOnly = true)
-    public AttendanceReviewSummaryResponse reviewSummary() {
-        return new AttendanceReviewSummaryResponse(attendanceSessionRepository.countByNeedsReviewTrue());
-    }
-
-    @Transactional(readOnly = true)
     public AttendanceResponse adminResponse(Long sessionId) {
         AttendanceSession session = attendanceSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new AttendanceReviewNotFoundException(sessionId));
@@ -391,7 +385,6 @@ public class AttendanceManagementService {
             Instant now
     ) {
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        boolean needsReview = schedule == null;
         var late = calculationService.lateResult(schedule, dayType, nowUtc, zone);
         AttendanceSession session = new AttendanceSession();
         session.setEmployee(employee);
@@ -399,13 +392,9 @@ public class AttendanceManagementService {
         session.setClockInAtUtc(nowUtc);
         session.setTimezoneId(zone.getId());
         session.setClockInSource(source);
-        session.setNeedsReview(needsReview);
-        session.setReviewReason(needsReview ? "No active schedule" : null);
         session.setWasLate(late.late());
         session.setAttendanceDayStatus(
-                needsReview
-                        ? AttendanceDayStatus.NEEDS_REVIEW.name()
-                        : late.late() ? AttendanceDayStatus.LATE.name() : AttendanceDayStatus.PRESENT.name()
+                late.late() ? AttendanceDayStatus.LATE.name() : AttendanceDayStatus.PRESENT.name()
         );
         session.setCreatedAtUtc(nowUtc);
         session.setUpdatedAtUtc(nowUtc);
@@ -505,8 +494,6 @@ public class AttendanceManagementService {
         Map<String, Object> before = snapshot(session);
         session.setClockOutAtUtc(nowUtc);
         session.setClockOutSource(EMPLOYEE_WEB_SOURCE);
-                        session.setNeedsReview(session.isNeedsReview());
-                        session.setReviewReason(evaluation.reviewReason);
         session.setUpdatedAtUtc(nowUtc);
 
         AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
@@ -519,7 +506,7 @@ public class AttendanceManagementService {
                     saved.getId().toString(),
                     before,
                     attendanceEvaluationSnapshot(saved, evaluation),
-                                evaluation.reviewReason
+                    null
             );
 
             // Record attendance clocked out audit
@@ -545,7 +532,6 @@ public class AttendanceManagementService {
 
         /**
          * Evaluates attendance status based on clock-in/out times, grace period, and policy thresholds.
-         * Determines attendance state, whether review is needed, and auto-close behavior.
          */
         private AttendanceEvaluation evaluateAttendance(
                 AttendanceSession session,
@@ -555,21 +541,6 @@ public class AttendanceManagementService {
         ) {
         // Get schedule for this employee on this workday
         ScheduleResponse schedule = scheduleFor(session.getEmployee().getId(), session.getWorkday());
-
-                if (schedule == null) {
-                                    // No schedule - flag for admin review instead of using fallback; no auto-close notification
-                                    session.setNeedsReview(true);
-                                    session.setReviewReason("No schedule assigned for this workday.");
-                                    session.setAttendanceDayStatus(AttendanceDayStatus.NEEDS_REVIEW.name());
-                    return new AttendanceEvaluation(
-                                            AttendanceDayStatus.NEEDS_REVIEW,
-                                            false,
-                            "No schedule assigned for this workday.",
-                            "1.1",
-                            0,
-                            0
-                    );
-                }
 
         // Single source of day math: login, breaks, net work, late, shortfall, overtime.
         // Day-level metrics span all sessions of the workday (flexible may have several).
@@ -583,7 +554,6 @@ public class AttendanceManagementService {
         );
 
             boolean isLate = metrics.late();
-            String reviewReason = isLate ? "Clock-in beyond grace period" : null;
 
         String attendanceDayStatus = isLate ? "LATE" : "PRESENT";
         if (metrics.netWorkSeconds() <= 0) {
@@ -595,7 +565,6 @@ public class AttendanceManagementService {
             return new AttendanceEvaluation(
                 AttendanceDayStatus.valueOf(attendanceDayStatus),
                     isLate,
-                    reviewReason,
                 "1.1", // current policy version
                     metrics.netWorkSeconds(),
                     metrics.breakSeconds() / 60
@@ -608,7 +577,6 @@ public class AttendanceManagementService {
                 public record AttendanceEvaluation(
                         AttendanceDayStatus attendanceStatus,
                         boolean isLate,
-                        String reviewReason,
                         String policyVersion,
                         long workedSeconds,
                         long breakMinutes
@@ -625,7 +593,6 @@ public class AttendanceManagementService {
             Map<String, Object> values = new LinkedHashMap<>();
             values.put("attendanceStatus", evaluation.attendanceStatus.name());
             values.put("isLate", evaluation.isLate);
-            values.put("reviewReason", evaluation.reviewReason);
             values.put("policyVersion", evaluation.policyVersion);
             values.put("workedSeconds", evaluation.workedSeconds);
             values.put("breakMinutes", evaluation.breakMinutes);
@@ -779,7 +746,6 @@ public class AttendanceManagementService {
                 shiftEndTime(schedule),
                 shiftSeconds(schedule),
                 false,
-                dayResult == AttendanceDayStatus.NEEDS_REVIEW,
                 dayResult
         );
     }
@@ -887,7 +853,6 @@ public class AttendanceManagementService {
                 shiftEndTime(schedule),
                 shiftSeconds(schedule),
                 incomplete(sessions),
-                needsReview(sessions) || dayResult == AttendanceDayStatus.NEEDS_REVIEW,
                 dayResult
         );
     }
@@ -929,24 +894,21 @@ public class AttendanceManagementService {
                 shiftEndTime(schedule),
                 shiftSeconds(schedule),
                 false,
-                status == AttendanceDayStatus.NEEDS_REVIEW,
                 status
         );
     }
 
+    /** Legacy NEEDS_REVIEW day results are treated as having no day result. */
     private AttendanceDayStatus dayResultStatus(Long employeeId, LocalDate workday) {
         return attendanceDayResultRepository.findByEmployee_IdAndWorkday(employeeId, workday)
                 .map(AttendanceDayResult::getAttendanceStatus)
+                .filter(status -> status != AttendanceDayStatus.NEEDS_REVIEW)
                 .orElse(null);
     }
 
     private static boolean incomplete(List<AttendanceSession> sessions) {
         return sessions.stream().anyMatch(session ->
                 "INCOMPLETE".equals(session.getAttendanceDayStatus()));
-    }
-
-    private static boolean needsReview(List<AttendanceSession> sessions) {
-        return sessions.stream().anyMatch(AttendanceSession::isNeedsReview);
     }
 
     private static ScheduleType scheduleType(ScheduleResponse schedule) {
@@ -1002,8 +964,6 @@ public class AttendanceManagementService {
         values.put("clockOutSource", session.getClockOutSource());
             values.put("autoClosedAtUtc", session.getAutoClosedAtUtc());
             values.put("autoClosePolicyVersion", session.getAutoClosePolicyVersion());
-        values.put("needsReview", session.isNeedsReview());
-            values.put("reviewReason", session.getReviewReason());
             values.put("attendanceDayStatus", session.getAttendanceDayStatus());
         return values;
     }

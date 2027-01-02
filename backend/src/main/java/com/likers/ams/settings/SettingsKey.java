@@ -17,9 +17,6 @@ public enum SettingsKey {
             "Session absolute timeout",
             "Property-driven, restart required: set ams.security.session.absolute-timeout "
                     + "(AMS_SESSION_ABSOLUTE_TIMEOUT) and restart. This setting does not change a running session."),
-    WORK_REPORT_LOCK_TIME("Daily work report lock time (HH:mm, company timezone)"),
-    WORK_REPORT_REMINDER_TIME("Daily work report reminder time (HH:mm, company timezone)"),
-    WORK_REPORT_DIGEST_TIME("Daily admin work report digest time (HH:mm, company timezone)"),
     PERFORMANCE_SCORE("Composite performance score definition");
 
     private final String description;
@@ -49,9 +46,4 @@ public enum SettingsKey {
                 || this == UNFINISHED_BREAK_REMINDER_MINUTES;
     }
 
-    public boolean requiresLocalTime() {
-        return this == WORK_REPORT_LOCK_TIME
-                || this == WORK_REPORT_REMINDER_TIME
-                || this == WORK_REPORT_DIGEST_TIME;
-    }
 }

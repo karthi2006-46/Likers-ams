@@ -79,11 +79,6 @@ describe('business settings', () => {
         activation: 'Property-driven, restart required: set AMS_SESSION_ABSOLUTE_TIMEOUT.',
         value: '"8h"',
       }),
-      setting({
-        key: 'WORK_REPORT_LOCK_TIME',
-        activation: 'Live: read at run time by the dependent feature',
-        value: '"18:00"',
-      }),
     ])
     vi.mocked(updateBusinessSetting).mockResolvedValue(setting({ value: '45' }))
     vi.mocked(getBusinessSettingHistory).mockResolvedValue([
@@ -137,16 +132,4 @@ describe('business settings', () => {
     expect(updateBusinessSetting).not.toHaveBeenCalled()
   })
 
-  it('uses a time editor for HH:mm settings', async () => {
-    const user = userEvent.setup()
-    vi.mocked(listBusinessSettings).mockResolvedValue([
-      setting({ key: 'WORK_REPORT_LOCK_TIME', value: '"18:00"' }),
-    ])
-
-    renderPage()
-
-    await user.click(await screen.findByRole('button', { name: 'Edit' }))
-    expect(screen.getByLabelText('Value')).toHaveAttribute('type', 'time')
-    expect(screen.getByLabelText('Value')).toHaveValue('18:00')
-  })
 })

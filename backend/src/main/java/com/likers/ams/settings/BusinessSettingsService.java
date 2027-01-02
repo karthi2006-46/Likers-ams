@@ -15,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -62,24 +61,6 @@ public class BusinessSettingsService implements BusinessSettings {
     @Transactional(readOnly = true)
     public Optional<Integer> missingSignOutCutoffMinutes() {
         return settingValue(SettingsKey.MISSING_SIGN_OUT_CUTOFF_MINUTES).flatMap(this::asInteger);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<LocalTime> workReportLockTime() {
-        return settingValue(SettingsKey.WORK_REPORT_LOCK_TIME).flatMap(this::asLocalTime);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<LocalTime> workReportReminderTime() {
-        return settingValue(SettingsKey.WORK_REPORT_REMINDER_TIME).flatMap(this::asLocalTime);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<LocalTime> workReportDigestTime() {
-        return settingValue(SettingsKey.WORK_REPORT_DIGEST_TIME).flatMap(this::asLocalTime);
     }
 
     @Transactional(readOnly = true)
@@ -147,17 +128,6 @@ public class BusinessSettingsService implements BusinessSettings {
         }
     }
 
-    private Optional<LocalTime> asLocalTime(String json) {
-        try {
-            JsonNode node = objectMapper.readTree(json);
-            return node != null && node.isTextual()
-                    ? Optional.of(LocalTime.parse(node.asText()))
-                    : Optional.empty();
-        } catch (JsonProcessingException | DateTimeParseException exception) {
-            return Optional.empty();
-        }
-    }
-
     private Optional<String> settingValue(SettingsKey key) {
         return settingRepository.findById(key.name()).map(ApplicationSetting::getSettingValue);
     }
@@ -167,16 +137,6 @@ public class BusinessSettingsService implements BusinessSettings {
                 && (!value.isIntegralNumber() || value.asLong() < 0)) {
             throw new SettingsValidationException(
                     key.name() + " must be a non-negative whole number.");
-        }
-        if (key.requiresLocalTime()) {
-            try {
-                if (!value.isTextual()) {
-                    throw new DateTimeParseException("not text", "", 0);
-                }
-                LocalTime.parse(value.asText());
-            } catch (DateTimeParseException exception) {
-                throw new SettingsValidationException(key.name() + " must be a time such as 18:00.");
-            }
         }
     }
 

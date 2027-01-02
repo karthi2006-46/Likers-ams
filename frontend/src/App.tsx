@@ -35,7 +35,7 @@ const CompletedTasks = lazy(() => import('./features/tasks/CompletedTasks'))
 const AttendanceReports = lazy(() => import('./features/reports/AttendanceReports'))
 const PayrollReports = lazy(() => import('./features/reports/PayrollReports'))
 const Approvals = lazy(() => import('./features/approvals/Approvals'))
-const AdminWorkReports = lazy(() => import('./features/workreport/AdminWorkReports'))
+const AdminWorkReportInbox = lazy(() => import('./features/workreport/AdminWorkReportInbox'))
 const BusinessSettings = lazy(() => import('./features/settings/BusinessSettings'))
 const Notifications = lazy(() => import('./features/notifications/Notifications'))
 const ProfileSettings = lazy(() => import('./features/profile/ProfileSettings'))
@@ -357,11 +357,11 @@ function App() {
             }
           />
           <Route
-            path="work-reports/admin"
+            path="work-report-inbox"
             element={
               isAdmin ? (
-                <Suspense fallback={<PageLoading label="Loading work reports…" />}>
-                  <AdminWorkReports />
+                <Suspense fallback={<PageLoading label="Loading work report inbox…" />}>
+                  <AdminWorkReportInbox />
                 </Suspense>
               ) : (
                 <Navigate replace to="/" />

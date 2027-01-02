@@ -442,7 +442,7 @@ class AttendanceReportServiceTest {
                 breakSeconds,
                 List.of(),
                 AttendanceDayType.WORKING_DAY,
-                null, null, null, null, 0, false, false, null
+                null, null, null, null, 0, false, null
         );
     }
 }

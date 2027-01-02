@@ -306,13 +306,6 @@ class AttendanceManagementServiceTest {
     }
 
     @Test
-    void reviewSummaryCountsOnlySessionsFlaggedForReview() {
-        when(attendanceSessionRepository.countByNeedsReviewTrue()).thenReturn(3L);
-
-        assertThat(service.reviewSummary().needsReviewCount()).isEqualTo(3);
-    }
-
-    @Test
     void startBreakCreatesABreakInTheActiveSessionAndChangesStateToOnBreak() {
         AttendanceSession session = activeSession(SESSION_ID, LocalDate.of(2026, 12, 5));
         when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
@@ -1136,17 +1129,15 @@ class AttendanceManagementServiceTest {
         assertThat(response.metrics().requiredNetSeconds()).isEqualTo(8 * 3600);
         assertThat(response.metrics().breakAllowanceSeconds()).isEqualTo(3600);
         assertThat(response.incomplete()).isFalse();
-        assertThat(response.needsReview()).isFalse();
         assertThat(response.dayResultStatus()).isNull();
     }
 
     @Test
-    void todayReportsIncompleteAndNeedsReviewForTheSignedInEmployeeOnly() {
+    void todayReportsIncompleteForTheSignedInEmployeeOnly() {
         LocalDate workday = LocalDate.of(2026, 12, 5);
         AttendanceSession session = activeSession(SESSION_ID, workday);
         session.setClockOutAtUtc(null);
         session.setAttendanceDayStatus("INCOMPLETE");
-        session.setNeedsReview(true);
         when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
         when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
                 .thenReturn(Optional.of(session));
@@ -1163,7 +1154,6 @@ class AttendanceManagementServiceTest {
         AttendanceResponse response = service.today(EMPLOYEE_ID);
 
         assertThat(response.incomplete()).isTrue();
-        assertThat(response.needsReview()).isTrue();
         verify(attendanceSessionRepository, never())
                 .findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(eq(99L), any());
     }
@@ -1729,5 +1719,55 @@ class AttendanceManagementServiceTest {
 
                     verify(notificationService, never()).notifyEmployee(eq(EMPLOYEE_ID), anyString(), anyString(), anyString(), anyString());
         }
+
+    @Test
+    void reevaluateAttendanceWithoutAScheduleNeverSetsLegacyFlagsOrCreatesAReviewNotification() {
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        AttendanceSession session = activeSession(SESSION_ID, workday);
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.empty());
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(
+                EMPLOYEE_ID, workday)).thenReturn(List.of(session));
+
+        var evaluation = service.reevaluateAttendance(
+                session, List.of(), LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+
+        assertThat(evaluation.attendanceStatus())
+                .isNotEqualTo(AttendanceDayStatus.valueOf("NEEDS_REVIEW"));
+        assertThat(ReviewFlagInspection.isFlagged(session)).isFalse();
+        assertThat(ReviewFlagInspection.hasReason(session)).isFalse();
+        verify(notificationService, never()).notifyEmployee(
+                eq(EMPLOYEE_ID), eq("ATTENDANCE_REVIEW_REQUIRED"), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void legacyDayResultStatusIsMappedToNullInResponses() {
+        LocalDate workday = LocalDate.of(2026, 12, 5);
+        AttendanceSession session = activeSession(SESSION_ID, workday);
+        when(employeeAccountRepository.findById(EMPLOYEE_ID)).thenReturn(Optional.of(employee));
+        when(attendanceSessionRepository.findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(EMPLOYEE_ID))
+                .thenReturn(Optional.of(session));
+        when(attendanceSessionRepository.findByEmployee_IdAndWorkdayOrderByClockInAtUtcAsc(EMPLOYEE_ID, workday))
+                .thenReturn(List.of(session));
+        when(scheduleManagementService.resolveForEmployeeWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(schedule(true, List.of(6))));
+        when(scheduledLeaveRepository.existsScheduledOverlap(EMPLOYEE_ID, workday, workday, null))
+                .thenReturn(false);
+        when(holidayRepository.existsApplicableHoliday(EMPLOYEE_ID, workday)).thenReturn(false);
+        when(attendanceDayResultRepository.findByEmployee_IdAndWorkday(EMPLOYEE_ID, workday))
+                .thenReturn(Optional.of(legacyDayResult(AttendanceDayStatus.valueOf("NEEDS_REVIEW"))));
+
+        assertThat(service.today(EMPLOYEE_ID).dayResultStatus()).isNull();
+    }
+
+    private AttendanceDayResult legacyDayResult(AttendanceDayStatus status) {
+        AttendanceDayResult result = new AttendanceDayResult();
+        result.setEmployee(employee);
+        result.setWorkday(LocalDate.of(2026, 12, 5));
+        result.setAttendanceStatus(status);
+        result.setSystemGenerated(false);
+        result.setUpdatedAtUtc(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        return result;
+    }
 }
 

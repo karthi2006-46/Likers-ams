@@ -58,7 +58,6 @@ const statusOptions = [
   { label: 'Holiday', value: 'HOLIDAY' },
   { label: 'Weekly off', value: 'WEEKLY_OFF' },
   { label: 'Incomplete', value: 'INCOMPLETE' },
-  { label: 'Needs review', value: 'NEEDS_REVIEW' },
 ]
 
 const stateCopy: Record<AttendanceState, string> = {
@@ -441,6 +440,9 @@ export default function MyAttendance() {
                     {record.dayResultStatus && record.dayResultStatus !== (record.state as string) && (
                       <StatusBadge status={record.dayResultStatus} />
                     )}
+                    {record.metrics?.scheduleMissing && (
+                      <span className="text-[11px] text-slate-500">No schedule assigned</span>
+                    )}
                   </div>
                 ),
               },
@@ -572,10 +574,9 @@ export default function MyAttendance() {
                   'Shift',
                   selected.shiftStartTime && selected.shiftEndTime
                     ? `${formatScheduleTime(selected.shiftStartTime)} – ${formatScheduleTime(selected.shiftEndTime)}`
-                    : selected.scheduleType ?? 'No schedule',
+                    : selected.scheduleType ?? (selected.metrics?.scheduleMissing ? 'No schedule assigned' : 'No schedule'),
                 ],
                 ['Incomplete', selected.incomplete ? 'Yes' : 'No'],
-                ['Needs review', selected.needsReview ? 'Yes' : 'No'],
               ].map(([label, value]) => (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5" key={label}>
                   <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">

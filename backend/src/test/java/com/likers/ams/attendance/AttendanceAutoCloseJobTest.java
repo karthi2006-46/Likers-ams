@@ -96,7 +96,7 @@ class AttendanceAutoCloseJobTest {
         assertThat(session.getAutoClosePolicyVersion())
                 .isEqualTo(AttendanceAutoCloseJob.POLICY_VERSION);
         assertThat(session.getAttendanceDayStatus()).isEqualTo(AttendanceDayStatus.PRESENT.name());
-        assertThat(session.isNeedsReview()).isFalse();
+        assertThat(ReviewFlagInspection.isFlagged(session)).isFalse();
         verify(taskTimerService).stopForAutoClose(EMPLOYEE_ID, 701L, CLOSE_UTC);
         verify(auditLogService).record(
                 eq(EMPLOYEE_ID), eq("ATTENDANCE_AUTO_CLOSED"), eq("ATTENDANCE_SESSION"),
@@ -303,7 +303,6 @@ class AttendanceAutoCloseJobTest {
                             metrics.netWorkSeconds() <= 0
                                     ? AttendanceDayStatus.ABSENT : AttendanceDayStatus.PRESENT,
                             metrics.late(),
-                            metrics.late() ? "Clock-in beyond grace period" : null,
                             "1.1",
                             metrics.netWorkSeconds(),
                             metrics.breakSeconds() / 60

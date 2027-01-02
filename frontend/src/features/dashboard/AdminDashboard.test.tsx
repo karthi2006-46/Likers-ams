@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getAttendanceReviewSummary,
   getTeamAttendance,
   listAdminCorrections,
   type AttendanceRecord,
@@ -14,7 +13,6 @@ import { SessionContext } from '../../app/session'
 import { AdminDashboard } from './AdminDashboard'
 
 vi.mock('../../api/attendance', () => ({
-  getAttendanceReviewSummary: vi.fn(),
   getTeamAttendance: vi.fn(),
   listAdminCorrections: vi.fn(),
 }))
@@ -90,7 +88,6 @@ describe('admin dashboard', () => {
 
   it('shows a loading state', () => {
     vi.mocked(getTeamAttendance).mockReturnValue(new Promise(() => {}))
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
     vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
     vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
 
@@ -101,7 +98,6 @@ describe('admin dashboard', () => {
 
   it('renders an empty team without inventing absence', async () => {
     vi.mocked(getTeamAttendance).mockResolvedValue(page([]))
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
     vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
     vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
 
@@ -113,7 +109,6 @@ describe('admin dashboard', () => {
 
   it('shows a retryable error', async () => {
     vi.mocked(getTeamAttendance).mockRejectedValue(new Error('offline'))
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
     vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
     vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
 
@@ -132,7 +127,6 @@ describe('admin dashboard', () => {
       totalElements: 101,
       totalPages: 2,
     })
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 0 })
     vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
     vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
     vi.mocked(listOverdueTaskAssignments).mockResolvedValue(page([]))
@@ -173,7 +167,6 @@ describe('admin dashboard', () => {
         },
       ]),
     )
-    vi.mocked(getAttendanceReviewSummary).mockResolvedValue({ needsReviewCount: 1 })
     vi.mocked(listAdminCorrections).mockResolvedValue(
       page([
         {
@@ -221,6 +214,30 @@ describe('admin dashboard', () => {
     expect(screen.getByText('2 requests awaiting a decision')).toBeInTheDocument()
     expect(screen.getByText('Missing sign-out')).toBeInTheDocument()
     expect(screen.getByText('Breaks over limit')).toBeInTheDocument()
+  })
+
+  it('shows no schedule assigned next to days without a schedule and no review wording', async () => {
+    vi.mocked(getTeamAttendance).mockResolvedValue(
+      page([
+        {
+          employeeId: 42,
+          employeeCode: 'EMP-42',
+          employeeName: 'Ada Lovelace',
+          department: 'Engineering',
+          designation: 'Engineer',
+          attendance: attendance({
+            metrics: { ...attendance().metrics!, scheduleMissing: true },
+          }),
+        },
+      ]),
+    )
+    vi.mocked(listAdminCorrections).mockResolvedValue(page([]))
+    vi.mocked(listAdminExtensionRequests).mockResolvedValue(page([]))
+
+    renderPage()
+
+    expect(await screen.findByText('No schedule assigned')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Work reports' })).not.toBeInTheDocument()
   })
 })
 

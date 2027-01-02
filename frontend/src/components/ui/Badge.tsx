@@ -68,7 +68,6 @@ const statuses: Record<string, StatusDefinition> = {
   SUBMITTED: { label: 'Submitted', tone: 'info' },
   DRAFT: { label: 'Draft', tone: 'warning' },
   INCOMPLETE: { label: 'Incomplete', tone: 'danger' },
-  NEEDS_REVIEW: { label: 'Needs review', tone: 'warning' },
   ON_LEAVE: { label: 'On leave', tone: 'info' },
   HOLIDAY: { label: 'Holiday', tone: 'success' },
   WEEKLY_OFF: { label: 'Weekly off', tone: 'neutral' },

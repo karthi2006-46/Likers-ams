@@ -30,13 +30,6 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     Optional<AttendanceSession> findByIdAndEmployee_Id(Long id, Long employeeId);
 
-    Page<AttendanceSession> findByNeedsReviewTrue(Pageable pageable);
-
-    Page<AttendanceSession> findByNeedsReviewTrueAndWorkdayBetween(
-            LocalDate from, LocalDate to, Pageable pageable);
-
-    Page<AttendanceSession> findByEmployee_IdAndNeedsReviewTrue(Long employeeId, Pageable pageable);
-
     Optional<AttendanceSession> findFirstByEmployee_IdAndClockOutAtUtcIsNullOrderByWorkdayDesc(Long employeeId);
 
     Page<AttendanceSession> findByEmployee_IdAndWorkdayBetweenOrderByWorkdayDesc(
@@ -60,6 +53,4 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
         @Query("select s from AttendanceSession s where s.clockInAtUtc is not null and s.clockOutAtUtc is null and s.autoClosedAtUtc is null")
         List<AttendanceSession> findOpenSessionsNotAutoClosed();
-
-    long countByNeedsReviewTrue();
 }

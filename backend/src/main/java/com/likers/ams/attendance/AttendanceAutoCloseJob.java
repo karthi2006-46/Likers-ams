@@ -145,11 +145,6 @@ public class AttendanceAutoCloseJob implements ApplicationRunner {
         AttendanceManagementService.AttendanceEvaluation evaluation =
                 attendanceManagementService.reevaluateAttendance(session, dayBreaks, nowUtc);
         session.setAttendanceDayStatus(evaluation.attendanceStatus().name());
-        if (!AttendanceDayStatus.NEEDS_REVIEW.equals(evaluation.attendanceStatus())) {
-            // The day is completed, never INCOMPLETE, and stale INCOMPLETE review flags are cleared.
-            session.setNeedsReview(false);
-            session.setReviewReason(evaluation.reviewReason());
-        }
         AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
 
         auditLogService.record(
@@ -184,8 +179,6 @@ public class AttendanceAutoCloseJob implements ApplicationRunner {
         values.put("autoClosedAtUtc", session.getAutoClosedAtUtc());
         values.put("autoClosePolicyVersion", session.getAutoClosePolicyVersion());
         values.put("attendanceDayStatus", session.getAttendanceDayStatus());
-        values.put("needsReview", session.isNeedsReview());
-        values.put("reviewReason", session.getReviewReason());
         return values;
     }
 }

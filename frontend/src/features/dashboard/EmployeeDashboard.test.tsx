@@ -170,7 +170,6 @@ describe('employee dashboard', () => {
         dayType: 'WORKING_DAY',
         dayResultStatus: 'ABSENT',
         incomplete: true,
-        needsReview: true,
         scheduleType: 'FIXED',
         shiftStartTime: '09:00',
         shiftEndTime: '17:00',

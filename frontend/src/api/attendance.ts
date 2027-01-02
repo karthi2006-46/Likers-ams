@@ -12,7 +12,6 @@ export type AttendanceDayResultStatus =
   | 'ON_LEAVE'
   | 'HOLIDAY'
   | 'WEEKLY_OFF'
-  | 'NEEDS_REVIEW'
 
 export interface AttendanceMetrics {
   loginSeconds: number
@@ -62,7 +61,6 @@ export interface AttendanceRecord {
   shiftEndTime?: string | null
   shiftSeconds?: number
   incomplete?: boolean
-  needsReview?: boolean
   dayResultStatus?: AttendanceDayResultStatus | null
 }
 
@@ -155,10 +153,6 @@ export interface TeamAttendancePage {
   size: number
   totalElements: number
   totalPages: number
-}
-
-export interface AttendanceReviewSummary {
-  needsReviewCount: number
 }
 
 export async function getTodayAttendance(): Promise<AttendanceRecord> {
@@ -257,7 +251,3 @@ export async function getTeamAttendance(page = 0, size = 100): Promise<TeamAtten
   return data
 }
 
-export async function getAttendanceReviewSummary(): Promise<AttendanceReviewSummary> {
-  const { data } = await apiClient.get<AttendanceReviewSummary>('/admin/attendance/review-summary')
-  return data
-}

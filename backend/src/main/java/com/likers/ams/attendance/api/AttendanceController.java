@@ -2,7 +2,6 @@ package com.likers.ams.attendance.api;
 
 import com.likers.ams.attendance.AttendanceManagementService;
 import com.likers.ams.attendance.AttendanceCorrectionRequestService;
-import com.likers.ams.attendance.AttendanceReviewService;
 import com.likers.ams.attendance.AttendanceResponse;
 import com.likers.ams.attendance.SignInHook;
 import com.likers.ams.attendance.api.CorrectionRequestPageResponse;
@@ -37,18 +36,15 @@ public class AttendanceController {
     private static final Set<String> HISTORY_SORT_FIELDS = Set.of("workday");
 
     private final AttendanceManagementService attendanceManagementService;
-    private final AttendanceReviewService attendanceReviewService;
     private final AttendanceCorrectionRequestService correctionRequestService;
     private final SignInHook signInHook;
 
     public AttendanceController(
             AttendanceManagementService attendanceManagementService,
-            AttendanceReviewService attendanceReviewService,
             AttendanceCorrectionRequestService correctionRequestService,
             SignInHook signInHook
     ) {
         this.attendanceManagementService = attendanceManagementService;
-        this.attendanceReviewService = attendanceReviewService;
         this.correctionRequestService = correctionRequestService;
         this.signInHook = signInHook;
     }
@@ -81,27 +77,6 @@ public class AttendanceController {
         return AttendancePageResponse.from(
                 attendanceManagementService.history(employee.getEmployeeId(), from, to, bounded)
         );
-    }
-
-    @GetMapping("/reviews")
-    public AttendanceReviewPageResponse myReviews(
-            @AuthenticationPrincipal AccountPrincipal employee,
-            @PageableDefault(size = 20, sort = "workday", direction = Sort.Direction.DESC) Pageable pageable
-    ) {
-        return attendanceReviewService.listMyReviews(employee.getEmployeeId(), PageRequest.of(
-                pageable.getPageNumber(),
-                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
-                Sort.by(Sort.Direction.DESC, "workday")
-        ));
-    }
-
-    @PostMapping("/{sessionId}/explanation")
-    public AttendanceExplanationResponse submitExplanation(
-            @AuthenticationPrincipal AccountPrincipal employee,
-            @PathVariable Long sessionId,
-            @Valid @RequestBody EmployeeExplanationRequest request
-    ) {
-        return attendanceReviewService.submitExplanation(employee.getEmployeeId(), sessionId, request);
     }
 
     @PostMapping("/clock-in")

@@ -1,9 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   CalendarDays,
   ClipboardList,
   Coffee,
-  Flag,
   SearchCheck,
   ShieldCheck,
   UserRoundCheck,
@@ -11,27 +10,18 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  getAttendanceReviewSummary,
-  getTeamAttendance,
-  type TeamAttendanceItem,
-} from '../../api/attendance'
-import { flagAttendanceForReview } from '../../api/attendanceReviews'
+import { getTeamAttendance, type TeamAttendanceItem } from '../../api/attendance'
 import { Avatar } from '../../components/ui/Avatar'
 import { StatusBadge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { DashboardStatCard } from '../../components/ui/DashboardStatCard'
 import { DataTable } from '../../components/ui/DataTable'
 import { FilterDropdown } from '../../components/ui/FilterDropdown'
-import { TextareaField } from '../../components/ui/Form'
 import { LinkButton } from '../../components/ui/LinkButton'
-import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pager } from '../../components/ui/Pager'
 import { SearchInput } from '../../components/ui/SearchInput'
 import { ErrorState, PageLoading } from '../../components/ui/States'
-import { useToast } from '../../components/ui/Toast'
 import { formatDuration, formatShortDate, formatTimestamp } from '../../lib/format'
 
 const statusOptions = [
@@ -43,22 +33,13 @@ const statusOptions = [
 ]
 
 export default function TeamAttendance() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('ALL')
   const [page, setPage] = useState(0)
-  const [flagTarget, setFlagTarget] = useState<TeamAttendanceItem | null>(null)
-  const [flagReason, setFlagReason] = useState('')
-  const [flagError, setFlagError] = useState<string | null>(null)
 
   const team = useQuery({
     queryKey: ['attendance', 'team', page],
     queryFn: () => getTeamAttendance(page),
-  })
-  const review = useQuery({
-    queryKey: ['attendance', 'review-summary'],
-    queryFn: getAttendanceReviewSummary,
   })
 
   const employees = team.data?.content ?? []
@@ -75,34 +56,11 @@ export default function TeamAttendance() {
     })
   }, [employees, search, status])
 
-  const flag = useMutation({
-    mutationFn: () => {
-      if (!flagTarget?.attendance.id) throw new Error('This attendance session cannot be flagged.')
-      return flagAttendanceForReview(flagTarget.attendance.id, flagReason)
-    },
-    onSuccess: async () => {
-      toast({
-        title: 'Attendance flagged for review',
-        description: 'The employee will see this record in their review queue.',
-        tone: 'success',
-      })
-      setFlagTarget(null)
-      setFlagReason('')
-      setFlagError(null)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['attendance', 'reviews'] }),
-        queryClient.invalidateQueries({ queryKey: ['attendance', 'review-summary'] }),
-        queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-      ])
-    },
-    onError: () => setFlagError('This record could not be flagged. Refresh and try again.'),
-  })
-
-  if (team.isPending || review.isPending) {
+  if (team.isPending) {
     return <PageLoading label="Loading team attendance…" />
   }
 
-  if (team.isError || review.isError) {
+  if (team.isError) {
     return (
       <div>
         <PageHeader
@@ -112,10 +70,7 @@ export default function TeamAttendance() {
         />
         <ErrorState
           description="The team snapshot could not be loaded. Confirm the company timezone is configured and try again."
-          onRetry={() => {
-            void team.refetch()
-            void review.refetch()
-          }}
+          onRetry={() => void team.refetch()}
           title="Team attendance unavailable"
         />
       </div>
@@ -127,7 +82,6 @@ export default function TeamAttendance() {
   ).length
   const onBreak = employees.filter((item) => item.attendance.state === 'ON_BREAK').length
   const completed = employees.filter((item) => item.attendance.state === 'COMPLETED').length
-  const needsReview = review.data.needsReviewCount
 
   return (
     <div>
@@ -144,14 +98,7 @@ export default function TeamAttendance() {
         }
         description="Every active employee has one attendance session per workday. Status is derived from that session — missing sessions are never inferred as absences."
         eyebrow="Team"
-        meta={
-          <>
-            <StatusBadge status="ACTIVE" label={`${employees.length} active employees`} />
-            {needsReview > 0 && (
-              <StatusBadge status="PENDING" label={`${needsReview} need review`} />
-            )}
-          </>
-        }
+        meta={<StatusBadge status="ACTIVE" label={`${employees.length} active employees`} />}
         title="Team attendance"
       />
 
@@ -176,13 +123,6 @@ export default function TeamAttendance() {
           label="Completed"
           tone="info"
           value={String(completed)}
-        />
-        <DashboardStatCard
-          detail={needsReview === 0 ? 'Nothing waiting' : 'Flagged for admin review'}
-          icon={ShieldCheck}
-          label="Needs review"
-          tone={needsReview > 0 ? 'warning' : 'neutral'}
-          value={String(needsReview)}
         />
       </section>
 
@@ -242,7 +182,12 @@ export default function TeamAttendance() {
                 id: 'status',
                 header: 'Status',
                 cell: (item: TeamAttendanceItem) => (
-                  <StatusBadge status={item.attendance.state} />
+                  <div className="flex flex-col items-start gap-1">
+                    <StatusBadge status={item.attendance.state} />
+                    {item.attendance.dayResultStatus && (
+                      <StatusBadge status={item.attendance.dayResultStatus} />
+                    )}
+                  </div>
                 ),
               },
               {
@@ -257,6 +202,9 @@ export default function TeamAttendance() {
                     </p>
                     <p className="text-[11px] text-slate-400">
                       {formatShortDate(item.attendance.workday)}
+                      {item.attendance.metrics?.scheduleMissing
+                        ? ' · No schedule assigned'
+                        : ''}
                     </p>
                   </div>
                 ),
@@ -280,32 +228,6 @@ export default function TeamAttendance() {
                   </span>
                 ),
               },
-              {
-                id: 'actions',
-                header: <span className="sr-only">Actions</span>,
-                className: 'text-right',
-                headerClassName: 'text-right',
-                cell: (item: TeamAttendanceItem) => (
-                  <div className="flex justify-end">
-                    {item.attendance.state === 'COMPLETED' && item.attendance.id !== null ? (
-                      <Button
-                        icon={Flag}
-                        onClick={() => {
-                          setFlagTarget(item)
-                          setFlagReason('')
-                          setFlagError(null)
-                        }}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        Flag
-                      </Button>
-                    ) : (
-                      <span className="px-2 text-xs text-slate-300">—</span>
-                    )}
-                  </div>
-                ),
-              },
             ]}
             data={filtered}
             emptyDescription={
@@ -326,64 +248,8 @@ export default function TeamAttendance() {
             totalElements={team.data?.totalElements ?? 0}
             totalPages={team.data?.totalPages ?? 0}
           />
-          <p className="text-xs leading-5 text-slate-500">
-            Flagging a completed session opens an explanation request for the employee and keeps
-            the original timestamps until an admin correction is recorded.
-          </p>
         </CardBody>
       </Card>
-
-      <Modal
-        description={
-          flagTarget
-            ? `${flagTarget.employeeName} · ${formatShortDate(flagTarget.attendance.workday)}`
-            : undefined
-        }
-        footer={
-          <>
-            <Button
-              disabled={flag.isPending}
-              onClick={() => setFlagTarget(null)}
-              variant="secondary"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!flagReason.trim()}
-              isLoading={flag.isPending}
-              onClick={() => flag.mutate()}
-              variant="primary"
-            >
-              Send for review
-            </Button>
-          </>
-        }
-        onClose={() => setFlagTarget(null)}
-        open={flagTarget !== null}
-        size="sm"
-        title="Flag attendance for review"
-      >
-        <div className="space-y-4">
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] leading-5 text-amber-800">
-            The employee will be asked for an explanation. Their original clock times are kept
-            until a correction is saved with a reason.
-          </p>
-          <TextareaField
-            data-autofocus
-            error={flagError ?? undefined}
-            hint="Required. This reason is shared with the employee and kept in the audit history."
-            id="flag-reason"
-            label="Review reason"
-            maxLength={500}
-            onChange={(event) => setFlagReason(event.target.value)}
-            placeholder="Explain what needs verification"
-            required
-            value={flagReason}
-          />
-        </div>
-      </Modal>
     </div>
   )
 }
-
-

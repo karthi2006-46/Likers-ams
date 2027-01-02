@@ -1,26 +1,18 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decideAdminCorrection,
   listAdminCorrections,
   type CorrectionRequest,
 } from '../../api/attendance'
-import {
-  listAdminAttendanceReviews,
-} from '../../api/attendanceReviews'
 import { listAdminExtensionRequests, type TaskExtension } from '../../api/tasks'
 import Approvals from './Approvals'
 
 vi.mock('../../api/attendance', () => ({
   decideAdminCorrection: vi.fn(),
   listAdminCorrections: vi.fn(),
-}))
-
-vi.mock('../../api/attendanceReviews', () => ({
-  decideAttendanceExplanation: vi.fn(),
-  listAdminAttendanceReviews: vi.fn(),
 }))
 
 vi.mock('../../api/tasks', () => ({
@@ -88,10 +80,6 @@ function renderPage() {
 
 describe('approvals', () => {
   afterEach(cleanup)
-
-  beforeEach(() => {
-    vi.mocked(listAdminAttendanceReviews).mockResolvedValue(page([]))
-  })
 
   it('shows a loading state', () => {
     vi.mocked(listAdminCorrections).mockReturnValue(new Promise(() => {}))

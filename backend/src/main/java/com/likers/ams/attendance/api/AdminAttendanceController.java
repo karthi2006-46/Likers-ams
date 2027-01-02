@@ -15,6 +15,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,7 +33,6 @@ import java.util.Set;
 public class AdminAttendanceController {
     private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> SORT_FIELDS = Set.of("employeeCode", "firstName", "lastName", "department");
-    private static final Set<String> REVIEW_SORT_FIELDS = Set.of("workday");
 
     private final AttendanceManagementService attendanceManagementService;
     private final AttendanceReviewService attendanceReviewService;
@@ -65,55 +65,11 @@ public class AdminAttendanceController {
         ));
     }
 
-    @GetMapping("/review-summary")
-    public AttendanceReviewSummaryResponse reviewSummary() {
-        return attendanceManagementService.reviewSummary();
-    }
-
-    @GetMapping("/reviews")
-    public AttendanceReviewPageResponse reviews(
-            @org.springframework.web.bind.annotation.RequestParam(required = false)
-            com.likers.ams.report.AttendanceReportPeriod period,
-            @org.springframework.web.bind.annotation.RequestParam(required = false)
-            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
-            java.time.LocalDate date,
-            @PageableDefault(size = 20, sort = "workday", direction = Sort.Direction.DESC) Pageable pageable
-    ) {
-        if (pageable.getSort().stream().anyMatch(order -> !REVIEW_SORT_FIELDS.contains(order.getProperty()))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported attendance review sort field.");
-        }
-        var range = companyPeriodResolver.resolve(period, date);
-        range.validate();
-        return attendanceReviewService.listReviews(range.from(), range.to(), PageRequest.of(
-                pageable.getPageNumber(),
-                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
-                pageable.getSort()
-        ));
-    }
-
-    @PostMapping("/sessions/{sessionId}/review")
-    public AttendanceReviewItem flagForReview(
-            @PathVariable Long sessionId,
-            @Valid @RequestBody AttendanceReviewFlagRequest request,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
-    ) {
-        return attendanceReviewService.flagForReview(sessionId, request, actor.getEmployeeId());
-    }
-
-    @PostMapping("/explanations/{explanationId}/decision")
-    public AttendanceExplanationResponse decideExplanation(
-            @PathVariable Long explanationId,
-            @Valid @RequestBody AttendanceExplanationDecisionRequest request,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
-    ) {
-        return attendanceReviewService.decideExplanation(explanationId, request, actor.getEmployeeId());
-    }
-
     @PutMapping("/sessions/{sessionId}/correction")
     public AttendanceResponse correct(
             @PathVariable Long sessionId,
             @Valid @RequestBody AttendanceCorrectionRequest request,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
+            @AuthenticationPrincipal AccountPrincipal actor
     ) {
         return attendanceReviewService.correct(sessionId, request, actor.getEmployeeId());
     }
@@ -142,7 +98,7 @@ public class AdminAttendanceController {
     public CorrectionRequestResponse decideCorrection(
             @PathVariable Long requestId,
             @Valid @RequestBody CorrectionDecisionRequest request,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal AccountPrincipal actor
+            @AuthenticationPrincipal AccountPrincipal actor
     ) {
         return correctionRequestService.decide(actor.getEmployeeId(), requestId, request);
     }

@@ -19,8 +19,8 @@ import java.util.Optional;
 
 /**
  * Policy 4.8: a session still open past the admin-configured cutoff is marked
- * INCOMPLETE and flagged for review. It never assumes or writes a clock-out
- * time. With no cutoff configured (Business Settings default) nothing happens.
+ * INCOMPLETE. It never assumes or writes a clock-out time. With no cutoff
+ * configured (Business Settings default) nothing happens.
  */
 @Service
 public class AttendanceIncompleteService {
@@ -65,7 +65,7 @@ public class AttendanceIncompleteService {
         LocalDateTime nowUtc = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 
         for (AttendanceSession session : attendanceSessionRepository.findByClockOutAtUtcIsNull()) {
-            if (INCOMPLETE_STATUS.equals(session.getAttendanceDayStatus()) && session.isNeedsReview()) {
+            if (INCOMPLETE_STATUS.equals(session.getAttendanceDayStatus())) {
                 continue;
             }
             Long employeeId = session.getEmployee().getId();
@@ -76,8 +76,6 @@ public class AttendanceIncompleteService {
             }
 
             session.setAttendanceDayStatus(INCOMPLETE_STATUS);
-            session.setNeedsReview(true);
-            session.setReviewReason("Missing sign-out");
             session.setUpdatedAtUtc(nowUtc);
             attendanceSessionRepository.saveAndFlush(session);
             log.info("Marked attendance session {} INCOMPLETE for employee {}", session.getId(), employeeId);
@@ -95,7 +93,6 @@ public class AttendanceIncompleteService {
                     .findFirstByEmployee_IdAndEndedAtUtcIsNullOrderByStartedAtUtcDesc(employeeId);
             if (openBreak.isPresent()
                     && openBreak.get().getAttendanceSession().getId().equals(session.getId())) {
-                session.setReviewReason("Missing sign-out; unfinished break");
                 notificationService.notifyEmployee(
                         employeeId,
                         "ATTENDANCE",

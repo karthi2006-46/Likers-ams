@@ -16,7 +16,7 @@ import {
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
-import { TextInput, TextareaField, TimeField, SelectField } from '../../components/ui/Form'
+import { TextInput, TextareaField, SelectField } from '../../components/ui/Form'
 import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States'
@@ -28,22 +28,16 @@ function isPropertyDriven(setting: BusinessSetting): boolean {
   return setting.activation.toLowerCase().includes('property-driven')
 }
 
-type EditorKind = 'number' | 'time' | 'boolean' | 'text'
+type EditorKind = 'number' | 'boolean' | 'text'
 
 const NUMBER_KEYS = new Set([
   'MISSING_SIGN_OUT_CUTOFF_MINUTES',
   'MISSING_SIGN_OUT_REMINDER_MINUTES',
   'UNFINISHED_BREAK_REMINDER_MINUTES',
 ])
-const TIME_KEYS = new Set([
-  'WORK_REPORT_LOCK_TIME',
-  'WORK_REPORT_REMINDER_TIME',
-  'WORK_REPORT_DIGEST_TIME',
-])
 
 function editorKind(setting: BusinessSetting): EditorKind {
   if (NUMBER_KEYS.has(setting.key)) return 'number'
-  if (TIME_KEYS.has(setting.key)) return 'time'
   if (setting.value === 'true' || setting.value === 'false') return 'boolean'
   return 'text'
 }
@@ -71,16 +65,12 @@ function validateValue(kind: EditorKind, raw: string): string | null {
   if (kind === 'number' && !/^\d+$/.test(raw.trim())) {
     return 'Use a non-negative whole number.'
   }
-  if (kind === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(raw.trim())) {
-    return 'Use a time such as 18:00.'
-  }
   return null
 }
 
 function toApiValue(kind: EditorKind, raw: string): unknown {
   if (kind === 'number') return Number(raw)
   if (kind === 'boolean') return raw === 'true'
-  if (kind === 'time') return raw
   const trimmed = raw.trim()
   if (trimmed === '') return null
   try {
@@ -277,16 +267,6 @@ export default function BusinessSettings() {
                 onChange={(event) => setValue(event.target.value)}
                 step={1}
                 type="number"
-                value={value}
-              />
-            )}
-            {editingKind === 'time' && (
-              <TimeField
-                error={valueError ?? undefined}
-                hint="Company timezone (Asia/Kolkata)."
-                id="setting-value"
-                label="Value"
-                onChange={(event) => setValue(event.target.value)}
                 value={value}
               />
             )}
